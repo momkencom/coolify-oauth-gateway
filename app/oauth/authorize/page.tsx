@@ -21,10 +21,10 @@ function OAuthConsentForm() {
       page: 'OAuth2 Authorization', title: 'Approve AI Client Connection',
       description: 'Enter your 8-digit approval access key to authorize this OAuth2 client to access your Coolify gateway.',
       missing: 'Missing required OAuth2 query parameters (client_id and redirect_uri).',
-      approved: 'Authorization approved. Redirecting back to client...',
+      approved: 'Authorization approved. Redirecting back to client...', denied: 'Authorization denied. Returning to client...',
       client: 'Client ID', callback: 'Callback URI', scopes: 'Requested Scopes',
       key: '8-Digit Approval Access Key', deny: 'Deny', approve: 'Approve & Issue Code',
-      approving: 'Approving...', invalid: 'Enter the 8-digit numeric approval access key.',
+      approving: 'Approving...', denying: 'Denying...', invalid: 'Enter the 8-digit numeric approval access key.',
       badKey: 'Invalid 8-digit approval access key.', network: 'Network error while authorizing client.',
       loading: 'Loading authorization request...', show: 'العربية',
     },
@@ -32,10 +32,10 @@ function OAuthConsentForm() {
       page: 'تفويض OAuth2', title: 'الموافقة على اتصال التطبيق الذكي',
       description: 'أدخل مفتاح الموافقة المكوّن من 8 أرقام للسماح لهذا العميل بالوصول إلى بوابة Coolify.',
       missing: 'معلمات طلب OAuth2 المطلوبة غير موجودة (client_id و redirect_uri).',
-      approved: 'تمت الموافقة. جارٍ الرجوع إلى التطبيق...',
+      approved: 'تمت الموافقة. جارٍ الرجوع إلى التطبيق...', denied: 'تم رفض التفويض. جارٍ الرجوع إلى التطبيق...',
       client: 'معرّف العميل', callback: 'عنوان إعادة التوجيه', scopes: 'الصلاحيات المطلوبة',
       key: 'مفتاح الموافقة (8 أرقام)', deny: 'رفض', approve: 'موافقة وإصدار الرمز',
-      approving: 'جارٍ الموافقة...', invalid: 'أدخل مفتاح موافقة مكوّناً من 8 أرقام.',
+      approving: 'جارٍ الموافقة...', denying: 'جارٍ الرفض...', invalid: 'أدخل مفتاح موافقة مكوّناً من 8 أرقام.',
       badKey: 'مفتاح الموافقة غير صحيح.', network: 'حدث خطأ في الاتصال أثناء تفويض العميل.',
       loading: 'جارٍ تحميل طلب التفويض...', show: 'English',
     },
@@ -45,6 +45,7 @@ function OAuthConsentForm() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [approvedRedirect, setApprovedRedirect] = useState<string | null>(null);
+  const [deniedRedirect, setDeniedRedirect] = useState<string | null>(null);
 
   const scopesList = scope.split(/\s+/).filter(Boolean);
 
@@ -89,6 +90,39 @@ function OAuthConsentForm() {
     }
   };
 
+  const handleDeny = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/oauth/authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'deny',
+          clientId,
+          redirectUri,
+          scope,
+          state,
+          codeChallenge,
+          codeChallengeMethod,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error_description || copy.network);
+        return;
+      }
+      setDeniedRedirect(data.redirectTo);
+      if (typeof window !== 'undefined' && data.redirectTo) {
+        window.location.assign(data.redirectTo);
+      }
+    } catch {
+      setError(copy.network);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const isMissingParams = !clientId || !redirectUri;
 
   return (
@@ -121,6 +155,14 @@ function OAuthConsentForm() {
             <div className="p-4 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{copy.missing}</span>
+            </div>
+          ) : deniedRedirect ? (
+            <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800 space-y-2">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>{copy.denied}</span>
+              </div>
+              <div className="font-mono break-all text-amber-700">{deniedRedirect}</div>
             </div>
           ) : approvedRedirect ? (
             <div className="p-4 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-2">
@@ -183,12 +225,14 @@ function OAuthConsentForm() {
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-2">
-                  <Link
-                    href="/"
-                    className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors"
+                  <button
+                    type="button"
+                    onClick={handleDeny}
+                    disabled={submitting || isMissingParams}
+                    className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors disabled:opacity-60"
                   >
-                    {copy.deny}
-                  </Link>
+                    {submitting ? copy.denying : copy.deny}
+                  </button>
                   <button
                     type="submit"
                     disabled={submitting}
