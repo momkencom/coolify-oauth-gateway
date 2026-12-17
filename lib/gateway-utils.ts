@@ -13,6 +13,7 @@ export interface UpstreamConfigPublic {
   source: 'database' | 'env' | 'runtime' | null;
   targetType: UpstreamTargetType | null;
   targetUrl: string | null;
+  apiRootUrl?: string | null;
   apiBaseUrl?: string | null;
   mcpUrl?: string | null;
   maskedToken: string | null;
@@ -22,6 +23,7 @@ export interface UpstreamConfigPublic {
 
 export interface ResolvedUpstreamEndpoints {
   baseUrl: string;
+  apiRootUrl: string;
   apiBaseUrl: string;
   mcpUrl: string;
 }
@@ -152,14 +154,14 @@ export function resolveUpstreamEndpoints(
 ): ResolvedUpstreamEndpoints {
   const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
   if (!trimmed) {
-    return { baseUrl: '', apiBaseUrl: '', mcpUrl: '' };
+    return { baseUrl: '', apiRootUrl: '', apiBaseUrl: '', mcpUrl: '' };
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { baseUrl: trimmed, apiBaseUrl: trimmed, mcpUrl: trimmed };
+    return { baseUrl: trimmed, apiRootUrl: trimmed, apiBaseUrl: trimmed, mcpUrl: trimmed };
   }
 
   const origin = parsed.origin;
@@ -169,6 +171,7 @@ export function resolveUpstreamEndpoints(
     const prefix = cleanPath.slice(0, -4);
     return {
       baseUrl: `${origin}${prefix}`,
+      apiRootUrl: `${origin}${prefix}/api`,
       apiBaseUrl: `${origin}${prefix}/api/v1`,
       mcpUrl: `${origin}${cleanPath}`,
     };
@@ -180,6 +183,7 @@ export function resolveUpstreamEndpoints(
     const apiPath = cleanPath.toLowerCase().endsWith('/api') ? `${cleanPath}/v1` : cleanPath;
     return {
       baseUrl: `${origin}${prefix}`,
+      apiRootUrl: `${origin}${prefix}/api`,
       apiBaseUrl: `${origin}${apiPath}`,
       mcpUrl: `${origin}${prefix}/mcp`,
     };
@@ -188,6 +192,7 @@ export function resolveUpstreamEndpoints(
   if (!cleanPath || cleanPath === '/') {
     return {
       baseUrl: origin,
+      apiRootUrl: `${origin}/api`,
       apiBaseUrl: `${origin}/api/v1`,
       mcpUrl: `${origin}/mcp`,
     };
@@ -196,6 +201,7 @@ export function resolveUpstreamEndpoints(
   if (targetType === 'mcp_server') {
     return {
       baseUrl: origin,
+      apiRootUrl: `${origin}/api`,
       apiBaseUrl: `${origin}/api/v1`,
       mcpUrl: `${origin}${cleanPath}`,
     };
@@ -203,6 +209,7 @@ export function resolveUpstreamEndpoints(
 
   return {
     baseUrl: `${origin}${cleanPath}`,
+    apiRootUrl: `${origin}${cleanPath}/api`,
     apiBaseUrl: `${origin}${cleanPath}/api/v1`,
     mcpUrl: `${origin}${cleanPath}/mcp`,
   };

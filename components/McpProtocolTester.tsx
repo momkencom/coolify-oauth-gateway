@@ -259,7 +259,7 @@ export default function McpProtocolTester({
     }
 
     const started = performance.now();
-    const res = await fetch('/api/mcp', {
+    const res = await fetch('/mcp', {
       method: 'POST',
       headers,
       body: JSON.stringify(envelope),
@@ -653,9 +653,9 @@ export default function McpProtocolTester({
             MCP & API Protocol Tester
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Verify Model Context Protocol handshakes, OAuth2 Bearer enforcement, tools, and resources against{' '}
-            <code className="font-mono text-slate-900">/api/mcp</code>{' '}
-            and check Coolify REST API connectivity simultaneously.
+            Verify Model Context Protocol handshakes, OAuth2 Bearer enforcement, tools, and resources on{' '}
+            <code className="font-mono text-slate-900">/mcp</code>{' '}
+            ({resolvedEndpoints.mcpUrl || 'real /mcp'}) and REST API ({resolvedEndpoints.apiRootUrl || 'real /api'}) simultaneously.
           </p>
         </div>
 

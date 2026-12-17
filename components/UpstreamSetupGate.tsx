@@ -145,7 +145,7 @@ export default function UpstreamSetupGate({
             Connect Your Coolify Instance
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Enter your Coolify URL and API token once. Both the Coolify REST API (<code className="font-mono text-slate-800">/api/gateway/*</code>) and MCP Server (<code className="font-mono text-slate-800">/api/mcp</code>) are enabled automatically with{' '}
+            Enter your Coolify URL and API token once. Both <code className="font-mono text-slate-800">/api/*</code> (proxying real <code className="font-mono text-slate-800">/api</code>) and <code className="font-mono text-slate-800">/mcp</code> (proxying real <code className="font-mono text-slate-800">/mcp</code>) are enabled automatically with{' '}
             <span className="font-semibold text-slate-900">OAuth2-only authentication</span>.
           </p>
         </div>
@@ -173,7 +173,7 @@ export default function UpstreamSetupGate({
             />
             {previewEndpoints ? (
               <p className="text-xs text-slate-500 mt-1.5 font-mono break-all">
-                REST API: {previewEndpoints.apiBaseUrl} · MCP: {previewEndpoints.mcpUrl}
+                REST API: {previewEndpoints.apiRootUrl} · MCP: {previewEndpoints.mcpUrl}
               </p>
             ) : (
               <p className="text-xs text-slate-500 mt-1.5">

@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import {
-  mcpTools,
-  mcpResources,
   parseMcpResponseBody,
   callUpstreamCoolifyApi,
 } from '@/lib/mcp-server';
@@ -225,38 +223,23 @@ export async function POST(req: NextRequest) {
     checkCoolifyRestApi(endpoints.apiBaseUrl, upstream.apiToken),
   ]);
 
-  const useBridgeFallback =
-    !mcpCheck.ok &&
-    apiCheck.ok &&
-    (mcpCheck.httpStatus === 404 || mcpCheck.httpStatus === 405);
-
-  const mode = useBridgeFallback ? 'coolify_api_bridge' : 'mcp_proxy';
-  const tools = mcpCheck.ok ? mcpCheck.tools : useBridgeFallback ? mcpTools : [];
-  const resources = mcpCheck.ok ? mcpCheck.resources : useBridgeFallback ? mcpResources : [];
-
   return NextResponse.json({
     ok: mcpCheck.ok || apiCheck.ok,
-    mode,
-    targetUrl: useBridgeFallback ? endpoints.apiBaseUrl : endpoints.mcpUrl,
+    mode: 'mcp_proxy',
+    targetUrl: endpoints.mcpUrl,
+    apiRootUrl: endpoints.apiRootUrl,
     apiBaseUrl: endpoints.apiBaseUrl,
     mcpUrl: endpoints.mcpUrl,
-    latencyMs: mcpCheck.ok ? mcpCheck.latencyMs : apiCheck.ok ? apiCheck.latencyMs : mcpCheck.latencyMs,
-    httpStatus: mcpCheck.ok ? mcpCheck.httpStatus : useBridgeFallback ? apiCheck.httpStatus : mcpCheck.httpStatus,
+    latencyMs: mcpCheck.latencyMs,
+    httpStatus: mcpCheck.httpStatus,
     sessionIdActive: mcpCheck.sessionIdActive,
-    protocolVersion: mcpCheck.protocolVersion || (useBridgeFallback ? '2024-11-05' : undefined),
-    serverInfo:
-      mcpCheck.serverInfo ||
-      (useBridgeFallback
-        ? {
-            name: 'coolify-oauth2-gateway-mcp',
-            coolifyVersion: apiCheck.version ?? undefined,
-          }
-        : null),
-    capabilities: mcpCheck.capabilities || (useBridgeFallback ? { tools: {}, resources: {} } : null),
-    tools,
-    resources,
+    protocolVersion: mcpCheck.protocolVersion,
+    serverInfo: mcpCheck.serverInfo,
+    capabilities: mcpCheck.capabilities,
+    tools: mcpCheck.tools,
+    resources: mcpCheck.resources,
     resourcesNote: mcpCheck.resourcesNote,
-    error: mcpCheck.ok ? null : useBridgeFallback ? null : mcpCheck.error || apiCheck.error,
+    error: mcpCheck.error,
     mcpCheck: {
       ok: mcpCheck.ok,
       targetUrl: mcpCheck.targetUrl,

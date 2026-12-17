@@ -170,7 +170,7 @@ export default function ClientDetailDrawer({
     setHandshakeResult(null);
     try {
       // 1. Confirm unauthenticated / non-OAuth2 request is rejected with 401
-      const unauthRes = await fetch('/api/mcp', {
+      const unauthRes = await fetch('/mcp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 0 }),
@@ -230,8 +230,8 @@ export default function ClientDetailDrawer({
         return;
       }
 
-      // 3. Call /api/mcp using the Gateway OAuth2 Bearer token
-      const mcpRes = await fetch('/api/mcp', {
+      // 3. Call /mcp using the Gateway OAuth2 Bearer token
+      const mcpRes = await fetch('/mcp', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -285,8 +285,8 @@ export default function ClientDetailDrawer({
     {
       mcpServers: {
         coolify: {
-          url: `${origin}/api/mcp`,
-          gatewayBaseUrl: `${origin}/api/gateway/{path}`,
+          url: `${origin}/mcp`,
+          apiBaseUrl: `${origin}/api/v1/{path}`,
           oauth2: {
             discoveryUrl: `${origin}/.well-known/oauth-authorization-server`,
             clientId: client.clientId,

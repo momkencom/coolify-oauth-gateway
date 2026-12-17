@@ -286,7 +286,7 @@ export default function OAuthClientsWorkspace({
                   </div>
                   {resolvedEndpoints.baseUrl && (
                     <div className="text-xs font-mono text-slate-500 truncate">
-                      REST: {resolvedEndpoints.apiBaseUrl} · MCP: {resolvedEndpoints.mcpUrl}
+                      {`/api/* → ${resolvedEndpoints.apiRootUrl}/* · /mcp → ${resolvedEndpoints.mcpUrl}`}
                     </div>
                   )}
                 </div>
@@ -465,7 +465,7 @@ export default function OAuthClientsWorkspace({
                     OAuth2 Clients & AI Integrations
                   </h1>
                   <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-                    Only OAuth2-authenticated clients (ChatGPT, Claude, Cursor) can access your Coolify REST API (<code className="font-mono text-slate-800">/api/gateway/*</code>) and MCP Server (<code className="font-mono text-slate-800">/api/mcp</code>). Static tokens and unauthenticated requests are rejected.
+                    Only OAuth2-authenticated clients (ChatGPT, Claude, Cursor) can access your Coolify REST API proxy (<code className="font-mono text-slate-800">/api/v1/*</code>) and MCP proxy (<code className="font-mono text-slate-800">/mcp</code>). Static tokens and unauthenticated requests are rejected.
                   </p>
                 </div>
 
@@ -499,12 +499,12 @@ export default function OAuthClientsWorkspace({
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-slate-500">MCP Endpoint</div>
                   <div className="mt-1.5 text-sm font-mono font-medium text-slate-900 truncate">
-                    /api/mcp
+                    /mcp
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleCopy('/api/mcp', 'summary_mcp')}
+                  onClick={() => handleCopy('/mcp', 'summary_mcp')}
                   aria-label="Copy MCP Endpoint path"
                   className="p-2 rounded-lg border border-slate-200 text-slate-500 hover:text-indigo-600 hover:border-indigo-200 transition-colors shrink-0 cursor-pointer"
                 >

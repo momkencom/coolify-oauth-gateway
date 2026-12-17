@@ -63,16 +63,19 @@ test('inferUpstreamTargetType, isMcpServerTarget, and resolveUpstreamEndpoints d
 
   assert.deepEqual(resolveUpstreamEndpoints('https://deploy.momken.com'), {
     baseUrl: 'https://deploy.momken.com',
+    apiRootUrl: 'https://deploy.momken.com/api',
     apiBaseUrl: 'https://deploy.momken.com/api/v1',
     mcpUrl: 'https://deploy.momken.com/mcp',
   });
   assert.deepEqual(resolveUpstreamEndpoints('https://deploy.momken.com/mcp'), {
     baseUrl: 'https://deploy.momken.com',
+    apiRootUrl: 'https://deploy.momken.com/api',
     apiBaseUrl: 'https://deploy.momken.com/api/v1',
     mcpUrl: 'https://deploy.momken.com/mcp',
   });
   assert.deepEqual(resolveUpstreamEndpoints('https://deploy.momken.com/api/v1'), {
     baseUrl: 'https://deploy.momken.com',
+    apiRootUrl: 'https://deploy.momken.com/api',
     apiBaseUrl: 'https://deploy.momken.com/api/v1',
     mcpUrl: 'https://deploy.momken.com/mcp',
   });
