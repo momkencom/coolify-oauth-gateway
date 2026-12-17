@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { readPersistentState, writePersistentState } from '@/lib/sqlite-state';
 import { OAuthClient, OAuthToken, CoolifyServer, CoolifyApplication, AuditLog } from '@/types/coolify';
 import { isSafeUpstreamUrl, UpstreamConfigPublic, UpstreamTargetType } from '@/lib/gateway-utils';
 import { maskSecret } from '@/lib/client-utils';
@@ -13,6 +14,19 @@ import {
   verifyPlaintextApprovalKey,
   verifyStatelessPayload,
 } from '@/lib/oauth-crypto';
+
+interface PersistentOAuthState {
+  clients: OAuthClient[];
+  tokens: OAuthToken[];
+  consumedAuthCodeJtis: string[];
+  revokedTokenJtis: string[];
+  servers: CoolifyServer[];
+  applications: CoolifyApplication[];
+  auditLogs: AuditLog[];
+  runtimeUpstreamConfig: { targetType: UpstreamTargetType; targetUrl: string; apiToken: string; updatedAt: string } | null;
+  runtimeApprovalKeyHash: { salt: string; hash: string } | null;
+  signingSecret: string;
+}
 
 const initialClients: OAuthClient[] = [
   {
@@ -111,39 +125,67 @@ class OAuthStore {
   } | null = null;
 
   private runtimeApprovalKeyHash: { salt: string; hash: string } | null = null;
+  private signingSecret = '';
+
+  constructor() {
+    const saved = readPersistentState<PersistentOAuthState>();
+    if (saved) {
+      this.clients = saved.clients ?? this.clients;
+      this.tokens = saved.tokens ?? [];
+      this.consumedAuthCodeJtis = new Set(saved.consumedAuthCodeJtis ?? []);
+      this.revokedTokenJtis = new Set(saved.revokedTokenJtis ?? []);
+      this.servers = saved.servers ?? this.servers;
+      this.applications = saved.applications ?? this.applications;
+      this.auditLogs = saved.auditLogs ?? [];
+      this.runtimeUpstreamConfig = saved.runtimeUpstreamConfig ?? null;
+      this.runtimeApprovalKeyHash = saved.runtimeApprovalKeyHash ?? null;
+      this.signingSecret = saved.signingSecret ?? '';
+    } else {
+      const rawUrl = process.env.COOLIFY_URL?.trim() || '';
+      const rawToken = process.env.COOLIFY_API_TOKEN?.trim() || '';
+      const rawType = process.env.COOLIFY_UPSTREAM_TYPE?.trim() === 'mcp_server' ? 'mcp_server' : 'coolify_api';
+      const safeUrl = rawUrl ? isSafeUpstreamUrl(rawUrl) : { valid: false };
+      if (safeUrl.valid && safeUrl.normalized && rawToken.length >= 8) {
+        this.runtimeUpstreamConfig = {
+          targetType: rawType,
+          targetUrl: safeUrl.normalized,
+          apiToken: rawToken,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      const approvalKey = process.env.OAUTH_APPROVAL_KEY?.trim() || '';
+      if (isValidEightDigitKey(approvalKey)) {
+        this.runtimeApprovalKeyHash = hashApprovalKey(approvalKey);
+      }
+    }
+    if (!this.signingSecret) this.signingSecret = crypto.randomBytes(32).toString('hex');
+    process.env.OAUTH_SIGNING_SECRET = this.signingSecret;
+    this.persist();
+  }
+
+  private persist(): void {
+    const state: PersistentOAuthState = {
+      clients: this.clients,
+      tokens: this.tokens,
+      consumedAuthCodeJtis: [...this.consumedAuthCodeJtis],
+      revokedTokenJtis: [...this.revokedTokenJtis],
+      servers: this.servers,
+      applications: this.applications,
+      auditLogs: this.auditLogs,
+      runtimeUpstreamConfig: this.runtimeUpstreamConfig,
+      runtimeApprovalKeyHash: this.runtimeApprovalKeyHash,
+      signingSecret: this.signingSecret,
+    };
+    writePersistentState(state);
+  }
 
   // --- Environment Variable Helpers ---
-  private getEnvUpstreamConfig(): {
-    targetType: UpstreamTargetType;
-    targetUrl: string;
-    apiToken: string;
-    updatedAt: string;
-  } | null {
-    const rawUrl = process.env.COOLIFY_URL?.trim() || '';
-    const rawToken = process.env.COOLIFY_API_TOKEN?.trim() || '';
-    const rawType = process.env.COOLIFY_UPSTREAM_TYPE?.trim() === 'mcp_server'
-      ? 'mcp_server'
-      : 'coolify_api';
+  private getEnvUpstreamConfig(): null { return null; }
 
-    if (!rawUrl || !rawToken || rawToken.length < 8) return null;
-    const urlCheck = isSafeUpstreamUrl(rawUrl);
-    if (!urlCheck.valid || !urlCheck.normalized) return null;
-
-    return {
-      targetType: rawType,
-      targetUrl: urlCheck.normalized,
-      apiToken: rawToken,
-      updatedAt: 'env',
-    };
-  }
-
-  private getEnvApprovalKey(): string | null {
-    const key = process.env.OAUTH_APPROVAL_KEY?.trim() || '';
-    return isValidEightDigitKey(key) ? key : null;
-  }
+  private getEnvApprovalKey(): string | null { return null; }
 
   isApprovalKeyConfigured(): boolean {
-    return this.getEnvApprovalKey() !== null || this.runtimeApprovalKeyHash !== null;
+    return this.runtimeApprovalKeyHash !== null;
   }
 
   isGatewayConfigured(): boolean {
@@ -155,10 +197,6 @@ class OAuthStore {
   }
 
   verifyApprovalKey(candidate: string): boolean {
-    const envKey = this.getEnvApprovalKey();
-    if (envKey) {
-      return verifyPlaintextApprovalKey(candidate, envKey);
-    }
     if (this.runtimeApprovalKeyHash) {
       return verifyApprovalKeyHash(candidate, this.runtimeApprovalKeyHash);
     }
@@ -183,6 +221,7 @@ class OAuthStore {
       apiToken,
       updatedAt: new Date().toISOString(),
     };
+    this.persist();
     return { ok: true, config: this.getUpstreamConfigPublic() };
   }
 
@@ -193,10 +232,6 @@ class OAuthStore {
     updatedAt: string;
     source: 'env' | 'runtime';
   } | null {
-    const envCfg = this.getEnvUpstreamConfig();
-    if (envCfg) {
-      return { ...envCfg, source: 'env' };
-    }
     if (this.runtimeUpstreamConfig) {
       return { ...this.runtimeUpstreamConfig, source: 'runtime' };
     }
@@ -239,11 +274,13 @@ class OAuthStore {
       apiToken,
       updatedAt: new Date().toISOString(),
     };
+    this.persist();
     return this.getUpstreamConfigPublic();
   }
 
   clearUpstreamConfig(): UpstreamConfigPublic {
     this.runtimeUpstreamConfig = null;
+    this.persist();
     return this.getUpstreamConfigPublic();
   }
 
@@ -274,12 +311,14 @@ class OAuthStore {
   }
   addClient(client: OAuthClient) {
     this.clients.unshift(client);
+    this.persist();
     return client;
   }
   updateClient(id: string, patch: Partial<Pick<OAuthClient, 'name' | 'description' | 'redirectUris' | 'scopes' | 'grants' | 'isTrusted'>>) {
     const idx = this.clients.findIndex(c => c.id === id);
     if (idx === -1) return null;
     this.clients[idx] = { ...this.clients[idx], ...patch };
+    this.persist();
     return this.clients[idx];
   }
   rotateClientSecret(id: string) {
@@ -287,6 +326,7 @@ class OAuthStore {
     if (idx === -1) return null;
     const newSecret = 'cs_live_' + crypto.randomBytes(12).toString('hex');
     this.clients[idx] = { ...this.clients[idx], clientSecret: newSecret };
+    this.persist();
     return this.clients[idx];
   }
   deleteClient(id: string) {
@@ -294,6 +334,7 @@ class OAuthStore {
     if (!existing) return false;
     this.clients = this.clients.filter(c => c.id !== id);
     this.tokens = this.tokens.filter(t => t.clientId !== existing.clientId);
+    this.persist();
     return true;
   }
 
@@ -327,6 +368,7 @@ class OAuthStore {
     if (this.consumedAuthCodeJtis.size > 5000) {
       this.consumedAuthCodeJtis.clear();
     }
+    this.persist();
     return payload;
   }
 
@@ -371,6 +413,7 @@ class OAuthStore {
     };
     this.tokens.unshift(record);
     if (this.tokens.length > 200) this.tokens.pop();
+    this.persist();
 
     return record;
   }
@@ -400,6 +443,7 @@ class OAuthStore {
       if (p) this.revokedTokenJtis.add(p.jti);
     }
     this.tokens = this.tokens.filter((t) => t.accessToken !== tokenStr && t.refreshToken !== tokenStr);
+    this.persist();
   }
 
   getActiveTokensCountForClient(clientId: string) {
@@ -416,6 +460,7 @@ class OAuthStore {
       app.status = 'building';
       app.updatedAt = new Date().toISOString();
     }
+    this.persist();
     return app;
   }
 
@@ -424,6 +469,7 @@ class OAuthStore {
     if (srv) {
       srv.status = 'degraded';
     }
+    this.persist();
     return srv;
   }
 
@@ -431,6 +477,7 @@ class OAuthStore {
   addAuditLog(log: AuditLog) {
     this.auditLogs.unshift(log);
     if (this.auditLogs.length > 100) this.auditLogs.pop();
+    this.persist();
   }
 }
 
