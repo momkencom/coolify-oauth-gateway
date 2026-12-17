@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Languages, ShieldCheck } from 'lucide-react';
 import { UpstreamTargetType, validateUpstreamConfig } from '@/lib/gateway-utils';
@@ -65,7 +65,7 @@ export default function FirstSetupPage() {
   const t = copy[locale];
   const rtl = locale === 'ar';
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError('');
     const validation = validateUpstreamConfig({ targetType, targetUrl, apiToken });
