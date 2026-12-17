@@ -209,7 +209,7 @@ function OAuthConsentForm() {
 
 export default function OAuthAuthorizePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">{copy.loading}</div>}>
+    <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">Loading authorization request...</div>}>
       <OAuthConsentForm />
     </Suspense>
   );
