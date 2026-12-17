@@ -54,6 +54,9 @@ function getEncryptionKey() {
 }
 
 export function readPersistentState<T>(): T | null {
+  // Next.js evaluates route modules while collecting build-time page data. Never
+  // create the runtime database or its key during that build-only phase.
+  if (process.env.NEXT_PHASE === 'phase-production-build') return null;
   const row = getDatabase().prepare('SELECT iv, auth_tag, payload FROM app_state WHERE id = 1').get() as
     | { iv: Buffer; auth_tag: Buffer; payload: Buffer }
     | undefined;
@@ -65,6 +68,7 @@ export function readPersistentState<T>(): T | null {
 }
 
 export function writePersistentState(value: unknown): void {
+  if (process.env.NEXT_PHASE === 'phase-production-build') return;
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', getEncryptionKey(), iv);
   const payload = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
