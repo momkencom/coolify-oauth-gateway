@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Play,
   Copy,
@@ -23,6 +23,7 @@ import {
   coerceToolArgs,
   parseJsonParams,
   generatePkcePair,
+  extractAuthorizationCode,
 } from '@/lib/mcp-tester-utils';
 
 interface DiscoveredTool {
@@ -125,6 +126,7 @@ export default function McpProtocolTester({
     clients[0]?.clientId ?? ''
   );
   const [bearerToken, setBearerToken] = useState<string>('');
+  const [saveBearerToken, setSaveBearerToken] = useState(false);
   const [tokenMeta, setTokenMeta] = useState<{
     clientName: string;
     scope: string;
@@ -164,6 +166,35 @@ export default function McpProtocolTester({
   const effectiveClient =
     clients.find((c) => c.clientId === selectedClientId) ?? clients[0] ?? null;
 
+  useEffect(() => {
+    if (!selectedClientId) {
+      setBearerToken('');
+      setSaveBearerToken(false);
+      setTokenMeta(null);
+      return;
+    }
+    try {
+      const savedToken = sessionStorage.getItem(`mcp_bearer_token:${selectedClientId}`);
+      setBearerToken(savedToken || '');
+      setSaveBearerToken(Boolean(savedToken));
+    } catch {
+      setBearerToken('');
+      setSaveBearerToken(false);
+    }
+    setTokenMeta(null);
+  }, [selectedClientId]);
+
+  const persistBearerTokenForSession = (token: string) => {
+    if (!saveBearerToken || !selectedClientId) return;
+    try {
+      const key = `mcp_bearer_token:${selectedClientId}`;
+      if (token.trim()) sessionStorage.setItem(key, token.trim());
+      else sessionStorage.removeItem(key);
+    } catch {
+      // Session storage may be unavailable in restricted browser contexts.
+    }
+  };
+
   const handleCopy = (value: string, key: string) => {
     navigator.clipboard.writeText(value);
     setCopiedKey(key);
@@ -195,8 +226,15 @@ export default function McpProtocolTester({
         }),
       });
       const authData = await authRes.json();
-      if (!authRes.ok || !authData.code) {
-        setAuthError(authData.error_description || 'Could not obtain authorization code.');
+      const authorizationCode = extractAuthorizationCode(authData);
+      if (!authRes.ok || !authorizationCode) {
+        setAuthError(
+          authData.error_description ||
+            authData.error ||
+            (authRes.ok
+              ? 'Authorization endpoint did not return an authorization code.'
+              : `Authorization request failed (HTTP ${authRes.status}).`)
+        );
         return null;
       }
 
@@ -207,7 +245,7 @@ export default function McpProtocolTester({
           grant_type: 'authorization_code',
           client_id: effectiveClient.clientId,
           ...(effectiveClient.clientSecret ? { client_secret: effectiveClient.clientSecret } : {}),
-          code: authData.code,
+          code: authorizationCode,
           redirect_uri: effectiveClient.redirectUris[0],
           code_verifier: pkce.codeVerifier,
         }),
@@ -219,6 +257,7 @@ export default function McpProtocolTester({
       }
 
       setBearerToken(tokenData.access_token);
+      persistBearerTokenForSession(tokenData.access_token);
       setTokenMeta({
         clientName: effectiveClient.name,
         scope: tokenData.scope || effectiveClient.scopes.join(' '),
@@ -841,6 +880,7 @@ export default function McpProtocolTester({
               disabled={sendUnauthenticated}
               onChange={(e) => {
                 setBearerToken(e.target.value);
+                persistBearerTokenForSession(e.target.value);
                 setTokenMeta(null);
               }}
               placeholder={
@@ -874,6 +914,30 @@ export default function McpProtocolTester({
             >
               {sendUnauthenticated ? 'Unauthenticated: ON' : 'Test 401 Gate'}
             </button>
+
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 whitespace-nowrap cursor-pointer">
+              <input
+                type="checkbox"
+                checked={saveBearerToken}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  setSaveBearerToken(enabled);
+                  if (!selectedClientId) return;
+                  try {
+                    const key = `mcp_bearer_token:${selectedClientId}`;
+                    if (enabled && bearerToken.trim()) {
+                      sessionStorage.setItem(key, bearerToken.trim());
+                    } else if (!enabled) {
+                      sessionStorage.removeItem(key);
+                    }
+                  } catch {
+                    setAuthError('Browser session storage is unavailable.');
+                  }
+                }}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+              />
+              Save Bearer Token for this browser session
+            </label>
           </div>
         </div>
 
