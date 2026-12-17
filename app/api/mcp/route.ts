@@ -221,7 +221,7 @@ export async function GET() {
       mcpAlias: '/api/mcp',
       restApi: '/api/v1/{path}',
       restGatewayAlias: '/api/gateway/{path}',
-      oauthAuthorize: '/api/oauth/authorize',
+      oauthAuthorize: '/oauth/authorize',
       oauthToken: '/api/oauth/token',
       oauthIntrospect: '/api/oauth/introspect',
       oauthRevoke: '/api/oauth/revoke',

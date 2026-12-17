@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
-import { isValidRedirectUri } from '@/lib/client-utils';
+import { isValidRedirectUri, AVAILABLE_SCOPES } from '@/lib/client-utils';
 import { extractBearerToken } from '@/lib/gateway-utils';
 
 function getPublicOrigin(req: NextRequest): string {
@@ -18,6 +18,20 @@ function getPublicOrigin(req: NextRequest): string {
   return req.nextUrl.origin;
 }
 
+const supportedScopes = new Set<string>(AVAILABLE_SCOPES.map((scope) => scope.id));
+
+function parseRequestedScopes(value: string | null, allowedScopes: string[]): string[] | null {
+  const requested = (value || 'coolify:read mcp:execute').split(/\s+/).filter(Boolean);
+  if (!requested.length || requested.some((scope) => !supportedScopes.has(scope) || !allowedScopes.includes(scope))) {
+    return null;
+  }
+  return [...new Set(requested)];
+}
+
+function isValidS256Challenge(challenge: string | null, method: string | null): boolean {
+  return method === 'S256' && Boolean(challenge && /^[A-Za-z0-9_-]{43}$/.test(challenge));
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const clientId = searchParams.get('client_id');
@@ -25,48 +39,41 @@ export async function GET(req: NextRequest) {
   const responseType = searchParams.get('response_type') || 'code';
 
   if (!oauthStore.isGatewayConfigured()) {
-    return NextResponse.json(
-      {
-        error: 'gateway_not_configured',
-        error_description: 'Coolify upstream URL and API token must be configured before authorizing OAuth2 clients.',
-      },
-      { status: 503 }
-    );
+    return NextResponse.json({
+      error: 'gateway_not_configured',
+      error_description: 'Coolify upstream URL and API token must be configured before authorizing OAuth2 clients.',
+    }, { status: 503 });
   }
 
   if (responseType !== 'code' || !clientId || !redirectUri || !isValidRedirectUri(redirectUri)) {
-    return NextResponse.json(
-      { error: 'invalid_request', error_description: 'Invalid response_type, client_id, or redirect_uri.' },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: 'invalid_request', error_description: 'Invalid response_type, client_id, or redirect_uri.' }, { status: 400 });
   }
 
   const knownClient = oauthStore.getClientByClientId(clientId);
-  if (knownClient && !knownClient.redirectUris.includes(redirectUri)) {
-    return NextResponse.json(
-      { error: 'invalid_request', error_description: 'redirect_uri is not registered for this client_id.' },
-      { status: 400 }
-    );
+  if (!knownClient || !knownClient.grants.includes('authorization_code')) {
+    return NextResponse.json({ error: 'unauthorized_client', error_description: 'Unknown client or authorization_code grant is not enabled.' }, { status: 400 });
+  }
+  if (!knownClient.redirectUris.includes(redirectUri)) {
+    return NextResponse.json({ error: 'invalid_request', error_description: 'redirect_uri is not registered for this client_id.' }, { status: 400 });
   }
 
-  // Use the configured public URL, not the internal host/port supplied by the reverse proxy.
-  const consentUrl = new URL('/oauth/authorize', getPublicOrigin(req));
-  searchParams.forEach((value, key) => {
-    consentUrl.searchParams.set(key, value);
-  });
+  const scopes = parseRequestedScopes(searchParams.get('scope'), knownClient.scopes);
+  if (!scopes) {
+    return NextResponse.json({ error: 'invalid_scope', error_description: 'Requested scope is not allowed for this client.' }, { status: 400 });
+  }
 
+  if (!isValidS256Challenge(searchParams.get('code_challenge'), searchParams.get('code_challenge_method'))) {
+    return NextResponse.json({ error: 'invalid_request', error_description: 'PKCE with code_challenge_method=S256 is required.' }, { status: 400 });
+  }
+
+  const consentUrl = new URL('/oauth/authorize', getPublicOrigin(req));
+  searchParams.forEach((value, key) => consentUrl.searchParams.set(key, value));
   return NextResponse.redirect(consentUrl.toString());
 }
 
 export async function POST(req: NextRequest) {
   if (!oauthStore.isGatewayConfigured()) {
-    return NextResponse.json(
-      {
-        error: 'gateway_not_configured',
-        error_description: 'Coolify upstream URL and API token must be configured first.',
-      },
-      { status: 503 }
-    );
+    return NextResponse.json({ error: 'gateway_not_configured', error_description: 'Coolify upstream URL and API token must be configured first.' }, { status: 503 });
   }
 
   try {
@@ -75,45 +82,38 @@ export async function POST(req: NextRequest) {
     const redirectUri = typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
     const scope = typeof body.scope === 'string' ? body.scope.trim() : 'coolify:read mcp:execute';
     const state = typeof body.state === 'string' ? body.state : '';
-    const codeChallenge = typeof body.codeChallenge === 'string' ? body.codeChallenge : undefined;
-    const codeChallengeMethod = typeof body.codeChallengeMethod === 'string' ? body.codeChallengeMethod : undefined;
+    const codeChallenge = typeof body.codeChallenge === 'string' ? body.codeChallenge : null;
+    const codeChallengeMethod = typeof body.codeChallengeMethod === 'string' ? body.codeChallengeMethod : null;
     const approvalKey = typeof body.approvalKey === 'string' ? body.approvalKey.trim() : '';
 
     if (!clientId || !redirectUri || !isValidRedirectUri(redirectUri)) {
-      return NextResponse.json(
-        { error: 'invalid_request', error_description: 'Valid clientId and redirectUri are required.' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'invalid_request', error_description: 'Valid clientId and redirectUri are required.' }, { status: 400 });
     }
 
     const knownClient = oauthStore.getClientByClientId(clientId);
-    if (knownClient && !knownClient.redirectUris.includes(redirectUri)) {
-      return NextResponse.json(
-        { error: 'invalid_request', error_description: 'Redirect URI mismatch for registered client.' },
-        { status: 400 }
-      );
+    if (!knownClient || !knownClient.grants.includes('authorization_code') || !knownClient.redirectUris.includes(redirectUri)) {
+      return NextResponse.json({ error: 'unauthorized_client', error_description: 'Client or redirect URI is not registered.' }, { status: 400 });
     }
 
-    // Require either valid Admin Session Bearer OR valid 8-digit Approval Access Key
+    const requestedScopes = parseRequestedScopes(scope, knownClient.scopes);
+    if (!requestedScopes) {
+      return NextResponse.json({ error: 'invalid_scope', error_description: 'Requested scope is not allowed for this client.' }, { status: 400 });
+    }
+    if (!isValidS256Challenge(codeChallenge, codeChallengeMethod)) {
+      return NextResponse.json({ error: 'invalid_request', error_description: 'PKCE with S256 is required.' }, { status: 400 });
+    }
+
     const adminToken = extractBearerToken(req.headers.get('authorization'));
     const hasAdminSession = oauthStore.verifyAdminSessionToken(adminToken);
     const hasValidApprovalKey = approvalKey ? oauthStore.verifyApprovalKey(approvalKey) : false;
-
     if (!hasAdminSession && !hasValidApprovalKey) {
-      return NextResponse.json(
-        {
-          error: 'access_denied',
-          error_description: 'Invalid 8-digit approval access key.',
-        },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'access_denied', error_description: 'Invalid approval access key.' }, { status: 401 });
     }
 
-    const scopesArray = scope.split(/\s+/).filter(Boolean);
     const code = oauthStore.issueStatelessAuthCode({
       clientId,
       redirectUri,
-      scopes: scopesArray.length > 0 ? scopesArray : ['coolify:read', 'mcp:execute'],
+      scopes: requestedScopes,
       codeChallenge,
       codeChallengeMethod,
     });
@@ -122,11 +122,7 @@ export async function POST(req: NextRequest) {
     targetRedirect.searchParams.set('code', code);
     if (state) targetRedirect.searchParams.set('state', state);
 
-    return NextResponse.json({
-      success: true,
-      code,
-      redirectTo: targetRedirect.toString(),
-    });
+    return NextResponse.json({ success: true, redirectTo: targetRedirect.toString() });
   } catch {
     return NextResponse.json({ error: 'invalid_request' }, { status: 400 });
   }

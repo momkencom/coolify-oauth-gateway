@@ -1,11 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 export async function GET(req: NextRequest) {
-  const origin = process.env.APP_URL?.replace(/\/+$/, '') || req.nextUrl.origin;
+  const configured = process.env.APP_URL?.trim();
+  let origin = req.nextUrl.origin;
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        origin = parsed.origin;
+      }
+    } catch {
+      // Use the reverse-proxy request origin when APP_URL is invalid.
+    }
+  }
 
   return NextResponse.json({
     issuer: origin,
-    authorization_endpoint: `${origin}/api/oauth/authorize`,
+    authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/api/oauth/token`,
     revocation_endpoint: `${origin}/api/oauth/revoke`,
     introspection_endpoint: `${origin}/api/oauth/introspect`,
@@ -20,6 +31,8 @@ export async function GET(req: NextRequest) {
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', 'none'],
-    code_challenge_methods_supported: ['S256', 'plain'],
+    code_challenge_methods_supported: ['S256'],
+  }, {
+    headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
   });
 }
