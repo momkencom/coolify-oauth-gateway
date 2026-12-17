@@ -17,7 +17,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const targetType = body.targetType as UpstreamTargetType;
+    const targetType =
+      typeof body.targetType === 'string'
+        ? (body.targetType as UpstreamTargetType | 'auto')
+        : undefined;
     const targetUrl = typeof body.targetUrl === 'string' ? body.targetUrl : '';
     const apiToken = typeof body.apiToken === 'string' ? body.apiToken : '';
 
@@ -35,7 +38,7 @@ export async function POST(req: NextRequest) {
     }
 
     const config = oauthStore.setUpstreamConfig(
-      targetType,
+      validation.resolvedTargetType,
       validation.normalizedUrl,
       apiToken.trim()
     );

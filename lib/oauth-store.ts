@@ -1,7 +1,12 @@
 import crypto from 'crypto';
 import { readPersistentState, writePersistentState } from '@/lib/sqlite-state';
 import { OAuthClient, OAuthToken, CoolifyServer, CoolifyApplication, AuditLog } from '@/types/coolify';
-import { isSafeUpstreamUrl, UpstreamConfigPublic, UpstreamTargetType } from '@/lib/gateway-utils';
+import {
+  isSafeUpstreamUrl,
+  resolveUpstreamEndpoints,
+  UpstreamConfigPublic,
+  UpstreamTargetType,
+} from '@/lib/gateway-utils';
 import { maskSecret } from '@/lib/client-utils';
 import {
   hashApprovalKey,
@@ -255,11 +260,14 @@ class OAuthStore {
         source: null,
         targetType: null,
         targetUrl: null,
+        apiBaseUrl: null,
+        mcpUrl: null,
         maskedToken: null,
         oauth2Only: true,
         updatedAt: null,
       };
     }
+    const endpoints = resolveUpstreamEndpoints(active.targetUrl, active.targetType);
     return {
       configured: true,
       approvalKeyConfigured,
@@ -267,6 +275,8 @@ class OAuthStore {
       source: active.source,
       targetType: active.targetType,
       targetUrl: active.targetUrl,
+      apiBaseUrl: endpoints.apiBaseUrl,
+      mcpUrl: endpoints.mcpUrl,
       maskedToken: maskSecret(active.apiToken),
       oauth2Only: true,
       updatedAt: active.updatedAt,

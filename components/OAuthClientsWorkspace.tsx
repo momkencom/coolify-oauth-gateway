@@ -21,11 +21,12 @@ import {
   formatClientDate,
   maskSecret,
 } from '@/lib/client-utils';
-import { UpstreamConfigPublic } from '@/lib/gateway-utils';
+import { UpstreamConfigPublic, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import RegisterClientModal, { ClientWithTokenCount } from './RegisterClientModal';
 import ClientDetailDrawer from './ClientDetailDrawer';
 import UpstreamSetupGate from './UpstreamSetupGate';
 import UnlockGatewayCard from './UnlockGatewayCard';
+import McpProtocolTester from './McpProtocolTester';
 
 interface OAuthClientsWorkspaceProps {
   initialGatewayConfig: UpstreamConfigPublic;
@@ -36,6 +37,7 @@ export default function OAuthClientsWorkspace({
 }: OAuthClientsWorkspaceProps) {
   const [gatewayConfig, setGatewayConfig] = useState<UpstreamConfigPublic>(initialGatewayConfig);
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'clients' | 'mcp_tester'>('clients');
   const [showEnvPanel, setShowEnvPanel] = useState(false);
 
   const [isEditingUpstream, setIsEditingUpstream] = useState(false);
@@ -122,6 +124,7 @@ export default function OAuthClientsWorkspace({
 
   const handleLockGateway = () => {
     setAdminToken(null);
+    setActiveWorkspaceTab('clients');
     setShowEnvPanel(false);
     setClients([]);
     setSelectedClient(null);
@@ -170,6 +173,10 @@ export default function OAuthClientsWorkspace({
     isEditingUpstream;
   const isUnlocked = Boolean(adminToken);
   const isWorkspaceVisible = !needsSetup && isUnlocked;
+  const resolvedEndpoints = resolveUpstreamEndpoints(
+    gatewayConfig.targetUrl,
+    gatewayConfig.targetType
+  );
 
   const origin =
     typeof window !== 'undefined'
@@ -263,9 +270,7 @@ export default function OAuthClientsWorkspace({
                     </span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span className="text-slate-600 font-medium">
-                      {gatewayConfig.targetType === 'coolify_api'
-                        ? 'Upstream: Coolify API'
-                        : 'Upstream: MCP Server'}
+                      REST API + MCP Active
                     </span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span className="text-slate-500">
@@ -279,6 +284,11 @@ export default function OAuthClientsWorkspace({
                   <div className="text-sm font-mono text-slate-900 truncate">
                     {gatewayConfig.targetUrl}
                   </div>
+                  {resolvedEndpoints.baseUrl && (
+                    <div className="text-xs font-mono text-slate-500 truncate">
+                      REST: {resolvedEndpoints.apiBaseUrl} · MCP: {resolvedEndpoints.mcpUrl}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -396,16 +406,68 @@ export default function OAuthClientsWorkspace({
               )}
             </section>
 
-            {/* Page Heading */}
-            <div className="max-w-3xl space-y-2">
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
-                OAuth2 Clients & AI Integrations
-              </h1>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-                Only OAuth2-authenticated clients (ChatGPT, Claude, Cursor) can access your connected{' '}
-                {gatewayConfig.targetType === 'coolify_api' ? 'Coolify API' : 'MCP Server'}. Static tokens and unauthenticated requests are rejected.
-              </p>
+            {/* Workspace View Switcher */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+              <div
+                role="tablist"
+                aria-label="Gateway workspace view"
+                className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg self-start"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeWorkspaceTab === 'clients'}
+                  onClick={() => setActiveWorkspaceTab('clients')}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeWorkspaceTab === 'clients'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  OAuth2 Clients ({clients.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeWorkspaceTab === 'mcp_tester'}
+                  onClick={() => setActiveWorkspaceTab('mcp_tester')}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeWorkspaceTab === 'mcp_tester'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  MCP Protocol Tester
+                </button>
+              </div>
+
+              <div className="text-xs text-slate-500">
+                Active Mode:{' '}
+                <span className="font-medium text-slate-700">
+                  Dual Mode (REST API + MCP)
+                </span>
+              </div>
             </div>
+
+            {activeWorkspaceTab === 'mcp_tester' && adminToken ? (
+              <McpProtocolTester
+                adminToken={adminToken}
+                clients={clients}
+                upstreamType={gatewayConfig.targetType}
+                upstreamUrl={gatewayConfig.targetUrl}
+                onTokensChanged={() => void fetchClients()}
+              />
+            ) : (
+              <>
+                {/* Page Heading */}
+                <div className="max-w-3xl space-y-2">
+                  <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
+                    OAuth2 Clients & AI Integrations
+                  </h1>
+                  <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                    Only OAuth2-authenticated clients (ChatGPT, Claude, Cursor) can access your Coolify REST API (<code className="font-mono text-slate-800">/api/gateway/*</code>) and MCP Server (<code className="font-mono text-slate-800">/api/mcp</code>). Static tokens and unauthenticated requests are rejected.
+                  </p>
+                </div>
 
             {/* Summary Strip */}
             <section
@@ -695,43 +757,49 @@ export default function OAuthClientsWorkspace({
 
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-slate-500 shrink-0">Client Secret</span>
-                            <div className="flex items-center gap-1 min-w-0">
-                              <code className="font-mono text-slate-900 truncate">
-                                {isRevealed
-                                  ? client.clientSecret
-                                  : maskSecret(client.clientSecret)}
-                              </code>
-                              <button
-                                type="button"
-                                onClick={() => toggleRevealSecret(client.id)}
-                                aria-label={
-                                  isRevealed
-                                    ? `Hide Client Secret for ${client.name}`
-                                    : `Reveal Client Secret for ${client.name}`
-                                }
-                                className="p-1 text-slate-400 hover:text-slate-700 transition-colors shrink-0 cursor-pointer"
-                              >
-                                {isRevealed ? (
-                                  <EyeOff className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Eye className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleCopy(client.clientSecret, `${client.id}_sec`)
-                                }
-                                aria-label={`Copy Client Secret for ${client.name}`}
-                                className="p-1 text-slate-400 hover:text-indigo-600 transition-colors shrink-0 cursor-pointer"
-                              >
-                                {copiedKey === `${client.id}_sec` ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                ) : (
-                                  <Copy className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </div>
+                            {client.clientSecret ? (
+                              <div className="flex items-center gap-1 min-w-0">
+                                <code className="font-mono text-slate-900 truncate">
+                                  {isRevealed
+                                    ? client.clientSecret
+                                    : maskSecret(client.clientSecret)}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRevealSecret(client.id)}
+                                  aria-label={
+                                    isRevealed
+                                      ? `Hide Client Secret for ${client.name}`
+                                      : `Reveal Client Secret for ${client.name}`
+                                  }
+                                  className="p-1 text-slate-400 hover:text-slate-700 transition-colors shrink-0 cursor-pointer"
+                                >
+                                  {isRevealed ? (
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopy(client.clientSecret, `${client.id}_sec`)
+                                  }
+                                  aria-label={`Copy Client Secret for ${client.name}`}
+                                  className="p-1 text-slate-400 hover:text-indigo-600 transition-colors shrink-0 cursor-pointer"
+                                >
+                                  {copiedKey === `${client.id}_sec` ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="font-mono text-slate-500 truncate">
+                                Public (PKCE)
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -780,6 +848,8 @@ export default function OAuthClientsWorkspace({
                   );
                 })}
               </div>
+            )}
+              </>
             )}
           </>
         )}

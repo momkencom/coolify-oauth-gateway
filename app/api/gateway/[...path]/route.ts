@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
-import { extractBearerToken } from '@/lib/gateway-utils';
+import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 
 async function handleProxy(
   req: NextRequest,
@@ -69,7 +69,8 @@ async function handleProxy(
   const { path } = await context.params;
   const subPath = path.map(encodeURIComponent).join('/');
   const search = req.nextUrl.search || '';
-  const targetEndpoint = `${upstream.targetUrl}/${subPath}${search}`;
+  const { apiBaseUrl } = resolveUpstreamEndpoints(upstream.targetUrl, upstream.targetType);
+  const targetEndpoint = `${apiBaseUrl}/${subPath}${search}`;
 
   try {
     const bodyText = isReadMethod ? undefined : await req.text();

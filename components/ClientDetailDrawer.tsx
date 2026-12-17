@@ -19,6 +19,7 @@ import {
   maskSecret,
   validateClientInput,
 } from '@/lib/client-utils';
+import { generatePkcePair } from '@/lib/mcp-tester-utils';
 import { ClientWithTokenCount } from './RegisterClientModal';
 
 interface ClientDetailDrawerProps {
@@ -183,7 +184,8 @@ export default function ClientDetailDrawer({
         return;
       }
 
-      // 2. Obtain Gateway OAuth2 authorization code & exchange for Bearer token
+      // 2. Obtain Gateway OAuth2 authorization code (with PKCE) & exchange for Bearer token
+      const pkce = await generatePkcePair();
       const authRes = await fetch('/api/oauth/authorize', {
         method: 'POST',
         headers: {
@@ -194,13 +196,15 @@ export default function ClientDetailDrawer({
           clientId: client.clientId,
           redirectUri: client.redirectUris[0],
           scope: scopes.join(' '),
+          codeChallenge: pkce.codeChallenge,
+          codeChallengeMethod: pkce.codeChallengeMethod,
         }),
       });
       const authData = await authRes.json();
       if (!authRes.ok || !authData.code) {
         setHandshakeResult({
           ok: false,
-          summary: 'Authorization code grant failed for this client.',
+          summary: authData.error_description || 'Authorization code grant failed for this client.',
         });
         return;
       }
@@ -211,15 +215,17 @@ export default function ClientDetailDrawer({
         body: JSON.stringify({
           grant_type: 'authorization_code',
           client_id: client.clientId,
-          client_secret: client.clientSecret,
+          ...(client.clientSecret ? { client_secret: client.clientSecret } : {}),
           code: authData.code,
+          redirect_uri: client.redirectUris[0],
+          code_verifier: pkce.codeVerifier,
         }),
       });
       const tokenData = await tokenRes.json();
       if (!tokenRes.ok || !tokenData.access_token) {
         setHandshakeResult({
           ok: false,
-          summary: 'Token exchange failed.',
+          summary: tokenData.error_description || 'Token exchange failed.',
         });
         return;
       }
@@ -229,6 +235,7 @@ export default function ClientDetailDrawer({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
           Authorization: `Bearer ${tokenData.access_token}`,
         },
         body: JSON.stringify({
@@ -237,8 +244,14 @@ export default function ClientDetailDrawer({
           id: 1,
         }),
       });
-      const mcpData = await mcpRes.json();
-      const toolCount = mcpData?.result?.tools?.length ?? 0;
+      const rawMcpText = await mcpRes.text();
+      let mcpData: { result?: { tools?: unknown[] } } | null = null;
+      try {
+        mcpData = JSON.parse(rawMcpText) as { result?: { tools?: unknown[] } };
+      } catch {
+        mcpData = null;
+      }
+      const toolCount = Array.isArray(mcpData?.result?.tools) ? mcpData.result.tools.length : 0;
 
       setHandshakeResult({
         ok: mcpRes.status === 200 || mcpRes.status === 502,
@@ -250,6 +263,7 @@ export default function ClientDetailDrawer({
           {
             unauthenticated_gate_status: unauthRes.status,
             token_type: tokenData.token_type,
+            pkce_method: pkce.codeChallengeMethod,
             scope: tokenData.scope,
             gateway_status: mcpRes.status,
           },
@@ -364,35 +378,41 @@ export default function ClientDetailDrawer({
 
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-xs font-medium text-slate-500">Client Secret</span>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <code className="text-xs font-mono text-slate-900 truncate">
-                    {showSecret ? client.clientSecret : maskSecret(client.clientSecret)}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => setShowSecret((prev) => !prev)}
-                    aria-label={showSecret ? 'Hide Client Secret' : 'Reveal Client Secret'}
-                    className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition-colors cursor-pointer"
-                  >
-                    {showSecret ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(client.clientSecret, 'drawer_secret')}
-                    aria-label="Copy Client Secret"
-                    className="p-1.5 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-white transition-colors cursor-pointer"
-                  >
-                    {copiedField === 'drawer_secret' ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
+                {client.clientSecret ? (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <code className="text-xs font-mono text-slate-900 truncate">
+                      {showSecret ? client.clientSecret : maskSecret(client.clientSecret)}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => setShowSecret((prev) => !prev)}
+                      aria-label={showSecret ? 'Hide Client Secret' : 'Reveal Client Secret'}
+                      className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition-colors cursor-pointer"
+                    >
+                      {showSecret ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(client.clientSecret, 'drawer_secret')}
+                      aria-label="Copy Client Secret"
+                      className="p-1.5 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-white transition-colors cursor-pointer"
+                    >
+                      {copiedField === 'drawer_secret' ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-xs font-mono text-slate-500">
+                    Public PKCE client (no secret required)
+                  </span>
+                )}
               </div>
             </div>
           </section>

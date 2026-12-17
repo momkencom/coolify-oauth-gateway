@@ -1,7 +1,7 @@
 export type UpstreamTargetType = 'coolify_api' | 'mcp_server';
 
 export interface UpstreamConfigInput {
-  targetType: UpstreamTargetType;
+  targetType?: UpstreamTargetType | 'auto';
   targetUrl: string;
   apiToken: string;
 }
@@ -13,9 +13,17 @@ export interface UpstreamConfigPublic {
   source: 'database' | 'env' | 'runtime' | null;
   targetType: UpstreamTargetType | null;
   targetUrl: string | null;
+  apiBaseUrl?: string | null;
+  mcpUrl?: string | null;
   maskedToken: string | null;
   oauth2Only: boolean;
   updatedAt: string | null;
+}
+
+export interface ResolvedUpstreamEndpoints {
+  baseUrl: string;
+  apiBaseUrl: string;
+  mcpUrl: string;
 }
 
 const PRIVATE_IP_PATTERNS = [
@@ -64,11 +72,17 @@ export function validateUpstreamConfig(input: UpstreamConfigInput): {
   valid: boolean;
   errors: Record<string, string>;
   normalizedUrl?: string;
+  resolvedTargetType: UpstreamTargetType;
 } {
   const errors: Record<string, string> = {};
 
-  if (input.targetType !== 'coolify_api' && input.targetType !== 'mcp_server') {
-    errors.targetType = 'Select either Coolify API URL or MCP Server URL.';
+  if (
+    input.targetType !== undefined &&
+    input.targetType !== 'auto' &&
+    input.targetType !== 'coolify_api' &&
+    input.targetType !== 'mcp_server'
+  ) {
+    errors.targetType = 'Invalid upstream service type.';
   }
 
   const urlCheck = isSafeUpstreamUrl(input.targetUrl);
@@ -83,10 +97,19 @@ export function validateUpstreamConfig(input: UpstreamConfigInput): {
     errors.apiToken = 'API token must be at least 8 characters.';
   }
 
+  const inferred = urlCheck.normalized
+    ? inferUpstreamTargetType(urlCheck.normalized)
+    : null;
+  const resolvedTargetType: UpstreamTargetType =
+    input.targetType === 'coolify_api' || input.targetType === 'mcp_server'
+      ? input.targetType
+      : inferred ?? 'coolify_api';
+
   return {
     valid: Object.keys(errors).length === 0,
     errors,
     normalizedUrl: urlCheck.normalized,
+    resolvedTargetType,
   };
 }
 
@@ -94,4 +117,93 @@ export function extractBearerToken(authHeader: string | null): string | null {
   if (!authHeader) return null;
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   return match ? match[1].trim() : null;
+}
+
+export function inferUpstreamTargetType(rawUrl: string): UpstreamTargetType | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const pathname = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    if (pathname === '/mcp' || pathname.endsWith('/mcp')) {
+      return 'mcp_server';
+    }
+    if (pathname.includes('/api/')) {
+      return 'coolify_api';
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isMcpServerTarget(
+  targetType: UpstreamTargetType | null | undefined,
+  targetUrl: string | null | undefined
+): boolean {
+  if (targetType === 'mcp_server') return true;
+  if (!targetUrl) return false;
+  return inferUpstreamTargetType(targetUrl) === 'mcp_server';
+}
+
+export function resolveUpstreamEndpoints(
+  rawUrl: string | null | undefined,
+  targetType?: UpstreamTargetType | null
+): ResolvedUpstreamEndpoints {
+  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return { baseUrl: '', apiBaseUrl: '', mcpUrl: '' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { baseUrl: trimmed, apiBaseUrl: trimmed, mcpUrl: trimmed };
+  }
+
+  const origin = parsed.origin;
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+
+  if (cleanPath.toLowerCase().endsWith('/mcp')) {
+    const prefix = cleanPath.slice(0, -4);
+    return {
+      baseUrl: `${origin}${prefix}`,
+      apiBaseUrl: `${origin}${prefix}/api/v1`,
+      mcpUrl: `${origin}${cleanPath}`,
+    };
+  }
+
+  const apiMatch = cleanPath.match(/^(.*)\/api(?:\/v\d+)?$/i);
+  if (apiMatch) {
+    const prefix = apiMatch[1] || '';
+    const apiPath = cleanPath.toLowerCase().endsWith('/api') ? `${cleanPath}/v1` : cleanPath;
+    return {
+      baseUrl: `${origin}${prefix}`,
+      apiBaseUrl: `${origin}${apiPath}`,
+      mcpUrl: `${origin}${prefix}/mcp`,
+    };
+  }
+
+  if (!cleanPath || cleanPath === '/') {
+    return {
+      baseUrl: origin,
+      apiBaseUrl: `${origin}/api/v1`,
+      mcpUrl: `${origin}/mcp`,
+    };
+  }
+
+  if (targetType === 'mcp_server') {
+    return {
+      baseUrl: origin,
+      apiBaseUrl: `${origin}/api/v1`,
+      mcpUrl: `${origin}${cleanPath}`,
+    };
+  }
+
+  return {
+    baseUrl: `${origin}${cleanPath}`,
+    apiBaseUrl: `${origin}${cleanPath}/api/v1`,
+    mcpUrl: `${origin}${cleanPath}/mcp`,
+  };
 }

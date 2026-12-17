@@ -5,6 +5,8 @@ import { Eye, EyeOff, Lock, ArrowRight, AlertCircle, RefreshCw } from 'lucide-re
 import {
   UpstreamConfigPublic,
   UpstreamTargetType,
+  isSafeUpstreamUrl,
+  resolveUpstreamEndpoints,
   validateUpstreamConfig,
 } from '@/lib/gateway-utils';
 
@@ -27,14 +29,12 @@ interface UpstreamSetupGateProps {
 }
 
 export default function UpstreamSetupGate({
-  initialTargetType = 'coolify_api',
   initialTargetUrl = '',
   requireApprovalKeySetup,
   adminToken,
   onConfigured,
   onCancel,
 }: UpstreamSetupGateProps) {
-  const [targetType, setTargetType] = useState<UpstreamTargetType>(initialTargetType);
   const [targetUrl, setTargetUrl] = useState(initialTargetUrl);
   const [apiToken, setApiToken] = useState('');
   const [approvalKey, setApprovalKey] = useState('');
@@ -43,6 +43,11 @@ export default function UpstreamSetupGate({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const previewUrlCheck = targetUrl.trim() ? isSafeUpstreamUrl(targetUrl) : { valid: false };
+  const previewEndpoints = previewUrlCheck.valid
+    ? resolveUpstreamEndpoints(previewUrlCheck.normalized)
+    : null;
 
   const handleGenerateEightDigits = () => {
     const arr = new Uint32Array(1);
@@ -62,7 +67,6 @@ export default function UpstreamSetupGate({
     setSubmitError(null);
 
     const validation = validateUpstreamConfig({
-      targetType,
       targetUrl,
       apiToken,
     });
@@ -96,7 +100,7 @@ export default function UpstreamSetupGate({
         method: 'POST',
         headers,
         body: JSON.stringify({
-          targetType,
+          targetType: validation.resolvedTargetType,
           targetUrl: validation.normalizedUrl,
           apiToken,
           ...(requireApprovalKeySetup ? { approvalKey: approvalKey.trim() } : {}),
@@ -113,7 +117,7 @@ export default function UpstreamSetupGate({
       }
 
       onConfigured(data.config, data.sessionToken, {
-        targetType,
+        targetType: validation.resolvedTargetType,
         targetUrl: validation.normalizedUrl || targetUrl.trim(),
         apiToken: apiToken.trim(),
         approvalKey: requireApprovalKeySetup ? approvalKey.trim() : undefined,
@@ -133,16 +137,16 @@ export default function UpstreamSetupGate({
             <Lock className="w-3.5 h-3.5" />
             <span>
               {requireApprovalKeySetup
-                ? 'Stateless OAuth2 Proxy · Env & Key Setup'
-                : 'Update Coolify Upstream'}
+                ? 'OAuth2-Only Gateway · First-Time Setup'
+                : 'Update Coolify Connection'}
             </span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 text-balance">
-            Connect Coolify API or MCP Server
+            Connect Your Coolify Instance
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Provide your Coolify API URL or MCP Server URL, API token, and single 8-digit approval key. Runs with no database as a stateless{' '}
-            <span className="font-semibold text-slate-900">OAuth2-only gateway</span>.
+            Enter your Coolify URL and API token once. Both the Coolify REST API (<code className="font-mono text-slate-800">/api/gateway/*</code>) and MCP Server (<code className="font-mono text-slate-800">/api/mcp</code>) are enabled automatically with{' '}
+            <span className="font-semibold text-slate-900">OAuth2-only authentication</span>.
           </p>
         </div>
 
@@ -154,64 +158,28 @@ export default function UpstreamSetupGate({
             </div>
           )}
 
-          {/* Segmented Type Selector */}
-          <div>
-            <span className="block text-sm font-medium text-slate-800 mb-2">
-              Upstream Service Type
-            </span>
-            <div
-              role="group"
-              aria-label="Upstream service type"
-              className="grid grid-cols-2 p-1 bg-slate-100 rounded-lg"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setTargetType('coolify_api');
-                  setErrors({});
-                }}
-                className={`py-2 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  targetType === 'coolify_api'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Coolify API URL
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTargetType('mcp_server');
-                  setErrors({});
-                }}
-                className={`py-2 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  targetType === 'mcp_server'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                MCP Server URL
-              </button>
-            </div>
-          </div>
-
-          {/* URL Input */}
+          {/* Unified Coolify URL Input */}
           <div>
             <label htmlFor="upstream-url" className="block text-sm font-medium text-slate-800 mb-1.5">
-              {targetType === 'coolify_api' ? 'Coolify API URL' : 'MCP Server URL'}
+              Coolify URL
             </label>
             <input
               id="upstream-url"
               type="url"
-              placeholder={
-                targetType === 'coolify_api'
-                  ? 'https://app.coolify.io/api/v1'
-                  : 'https://mcp.yourdomain.com/mcp'
-              }
+              placeholder="https://coolify.yourdomain.com (or /api/v1, /mcp)"
               value={targetUrl}
               onChange={(e) => setTargetUrl(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
             />
+            {previewEndpoints ? (
+              <p className="text-xs text-slate-500 mt-1.5 font-mono break-all">
+                REST API: {previewEndpoints.apiBaseUrl} · MCP: {previewEndpoints.mcpUrl}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 mt-1.5">
+                Accepts your base Coolify URL, <code className="font-mono text-slate-700">/api/v1</code>, or <code className="font-mono text-slate-700">/mcp</code> — both API and MCP will be active.
+              </p>
+            )}
             {errors.targetUrl && (
               <p className="text-xs text-red-600 mt-1">{errors.targetUrl}</p>
             )}
@@ -220,7 +188,7 @@ export default function UpstreamSetupGate({
           {/* API Token Input */}
           <div>
             <label htmlFor="upstream-token" className="block text-sm font-medium text-slate-800 mb-1.5">
-              Upstream API Token
+              Coolify API Token
             </label>
             <div className="relative">
               <input
@@ -282,7 +250,7 @@ export default function UpstreamSetupGate({
                 </button>
               </div>
               <p className="text-xs text-slate-500 mt-1.5">
-                Single 8-digit PIN used to approve OAuth2 consent requests and unlock this gateway. Save as <code className="font-mono text-slate-700">OAUTH_APPROVAL_KEY</code> in <code className="font-mono text-slate-700">.env</code>.
+                Single 8-digit PIN used to approve OAuth2 consent requests and unlock this gateway.
               </p>
               {errors.approvalKey && (
                 <p className="text-xs text-red-600 mt-1">{errors.approvalKey}</p>

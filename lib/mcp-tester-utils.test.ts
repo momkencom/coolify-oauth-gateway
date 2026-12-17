@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildJsonRpcRequest,
+  buildJsonRpcNotification,
+  parseJsonParams,
+  buildDefaultToolArgs,
+  coerceToolArgs,
+  generatePkcePair,
+} from './mcp-tester-utils.ts';
+
+test('buildJsonRpcRequest and buildJsonRpcNotification build valid JSON-RPC 2.0 envelopes', () => {
+  const req = buildJsonRpcRequest('  tools/call ', { name: 'list_servers' }, 42);
+  assert.deepEqual(req, {
+    jsonrpc: '2.0',
+    method: 'tools/call',
+    params: { name: 'list_servers' },
+    id: 42,
+  });
+
+  const notif = buildJsonRpcNotification(' notifications/initialized ');
+  assert.deepEqual(notif, {
+    jsonrpc: '2.0',
+    method: 'notifications/initialized',
+  });
+});
+
+test('generatePkcePair produces valid S256 verifier and challenge', async () => {
+  const pkce = await generatePkcePair();
+  assert.ok(pkce.codeVerifier.length >= 43);
+  assert.ok(pkce.codeChallenge.length > 0);
+  assert.equal(pkce.codeChallengeMethod, 'S256');
+});
+
+test('parseJsonParams validates JSON objects and rejects arrays or syntax errors', () => {
+  assert.deepEqual(parseJsonParams(''), { ok: true, params: {} });
+  assert.deepEqual(parseJsonParams('{"uri":"coolify://servers"}'), {
+    ok: true,
+    params: { uri: 'coolify://servers' },
+  });
+
+  const arrRes = parseJsonParams('[1, 2]');
+  assert.equal(arrRes.ok, false);
+
+  const badRes = parseJsonParams('{bad');
+  assert.equal(badRes.ok, false);
+});
+
+test('buildDefaultToolArgs and coerceToolArgs handle required and optional schema properties', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      app_id: { type: 'string', description: 'App ID' },
+      force_rebuild: { type: 'boolean', description: 'Force rebuild' },
+      limit: { type: 'integer', description: 'Optional limit' },
+    },
+    required: ['app_id'],
+  };
+
+  const defaults = buildDefaultToolArgs(schema);
+  assert.equal(defaults.app_id, 'app_saas_dashboard');
+  assert.equal(defaults.force_rebuild, false);
+  assert.equal(defaults.limit, '');
+
+  const missing = coerceToolArgs(schema, { app_id: '  ', force_rebuild: true });
+  assert.equal(missing.ok, false);
+  assert.deepEqual(missing.missingRequired, ['app_id']);
+
+  const valid = coerceToolArgs(schema, {
+    app_id: 'app_saas_dashboard',
+    force_rebuild: true,
+    limit: '10',
+  });
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.args, {
+    app_id: 'app_saas_dashboard',
+    force_rebuild: true,
+    limit: 10,
+  });
+});

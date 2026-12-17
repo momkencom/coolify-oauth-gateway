@@ -3,7 +3,11 @@
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Languages, ShieldCheck } from 'lucide-react';
-import { UpstreamTargetType, validateUpstreamConfig } from '@/lib/gateway-utils';
+import {
+  isSafeUpstreamUrl,
+  resolveUpstreamEndpoints,
+  validateUpstreamConfig,
+} from '@/lib/gateway-utils';
 
 type Locale = 'en' | 'ar';
 
@@ -11,12 +15,10 @@ const copy = {
   en: {
     eyebrow: 'SECURE FIRST-TIME CONFIGURATION',
     title: 'Set up your OAuth2 gateway',
-    subtitle: 'Connect your Coolify instance, create an approval key, and securely initialize persistent storage.',
-    service: 'Service type',
-    coolify: 'Coolify API',
-    mcp: 'MCP server',
-    url: 'API endpoint URL',
-    token: 'API access token',
+    subtitle: 'Connect your Coolify instance once to enable OAuth2 access for both the REST API and MCP Server.',
+    url: 'Coolify URL',
+    urlHint: 'Supports your base Coolify URL, /api/v1, or /mcp — both REST API and MCP are enabled automatically.',
+    token: 'Coolify API access token',
     tokenHint: 'The token is encrypted before it is stored in the local SQLite database.',
     approval: '8-digit approval key',
     approvalHint: 'Keep this key safe. You will use it to unlock gateway administration and approve OAuth requests.',
@@ -31,11 +33,9 @@ const copy = {
   ar: {
     eyebrow: 'الإعداد الأول الآمن',
     title: 'تهيئة بوابة OAuth2',
-    subtitle: 'اربط خادم Coolify، وأنشئ مفتاح الموافقة، وابدأ التخزين الدائم والآمن.',
-    service: 'نوع الخدمة',
-    coolify: 'واجهة Coolify API',
-    mcp: 'خادم MCP',
-    url: 'رابط واجهة API',
+    subtitle: 'اربط خادم Coolify مرة واحدة لتفعيل الوصول عبر OAuth2 لكلٍ من واجهة API وخادم MCP معاً.',
+    url: 'رابط Coolify',
+    urlHint: 'يقبل الرابط الأساسي أو /api/v1 أو /mcp — وسيتم تفعيل كلٍ من API وMCP تلقائياً.',
     token: 'رمز الوصول إلى API',
     tokenHint: 'يُشفّر الرمز قبل تخزينه في قاعدة بيانات SQLite المحلية.',
     approval: 'مفتاح الموافقة (8 أرقام)',
@@ -53,7 +53,6 @@ const copy = {
 export default function FirstSetupPage() {
   const router = useRouter();
   const [locale, setLocale] = useState<Locale>('ar');
-  const [targetType, setTargetType] = useState<UpstreamTargetType>('coolify_api');
   const [targetUrl, setTargetUrl] = useState('');
   const [apiToken, setApiToken] = useState('');
   const [approvalKey, setApprovalKey] = useState('');
@@ -65,10 +64,15 @@ export default function FirstSetupPage() {
   const t = copy[locale];
   const rtl = locale === 'ar';
 
+  const previewCheck = targetUrl.trim() ? isSafeUpstreamUrl(targetUrl) : { valid: false };
+  const previewEndpoints = previewCheck.valid
+    ? resolveUpstreamEndpoints(previewCheck.normalized)
+    : null;
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError('');
-    const validation = validateUpstreamConfig({ targetType, targetUrl, apiToken });
+    const validation = validateUpstreamConfig({ targetUrl, apiToken });
     const nextErrors = { ...validation.errors };
     if (!/^\d{8}$/.test(approvalKey)) {
       nextErrors.approvalKey = rtl ? 'أدخل 8 أرقام بالضبط.' : 'Enter exactly 8 digits.';
@@ -84,7 +88,7 @@ export default function FirstSetupPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          targetType,
+          targetType: validation.resolvedTargetType,
           targetUrl: validation.normalizedUrl,
           apiToken: apiToken.trim(),
           approvalKey,
@@ -128,16 +132,24 @@ export default function FirstSetupPage() {
 
           <form onSubmit={submit} className="space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-medium">{t.service}</label>
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-800 p-1">
-                <button type="button" onClick={() => setTargetType('coolify_api')} className={`rounded-lg px-3 py-2.5 text-sm font-medium ${targetType === 'coolify_api' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}>{t.coolify}</button>
-                <button type="button" onClick={() => setTargetType('mcp_server')} className={`rounded-lg px-3 py-2.5 text-sm font-medium ${targetType === 'mcp_server' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}>{t.mcp}</button>
-              </div>
-            </div>
-
-            <div>
               <label htmlFor="setup-url" className="mb-2 block text-sm font-medium">{t.url}</label>
-              <input id="setup-url" type="url" required value={targetUrl} onChange={e => setTargetUrl(e.target.value)} placeholder={targetType === 'coolify_api' ? 'https://coolify.example.com/api/v1' : 'https://mcp.example.com/mcp'} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-left font-mono text-sm text-white outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" dir="ltr" />
+              <input
+                id="setup-url"
+                type="url"
+                required
+                value={targetUrl}
+                onChange={e => setTargetUrl(e.target.value)}
+                placeholder="https://coolify.example.com"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-left font-mono text-sm text-white outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                dir="ltr"
+              />
+              {previewEndpoints ? (
+                <p className="mt-1.5 text-left font-mono text-xs text-indigo-300 break-all" dir="ltr">
+                  REST API: {previewEndpoints.apiBaseUrl} · MCP: {previewEndpoints.mcpUrl}
+                </p>
+              ) : (
+                <p className="mt-1.5 text-xs text-slate-500">{t.urlHint}</p>
+              )}
               {errors.targetUrl && <p className="mt-1 text-xs text-red-400">{errors.targetUrl}</p>}
             </div>
 
