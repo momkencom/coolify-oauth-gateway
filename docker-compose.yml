@@ -6,8 +6,10 @@ services:
     image: coolify-oauth2-gateway:latest
     container_name: coolify-oauth2-gateway
     restart: unless-stopped
-    ports:
-      - "3000:3000"
+    # Keep the application reachable on the Coolify Docker network only.
+    # Do not publish port 3000 on the host; it may already be in use.
+    expose:
+      - "3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
