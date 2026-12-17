@@ -3,7 +3,7 @@
 import React, { useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Lock, Shield, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Lock, Shield, AlertCircle, CheckCircle2, ArrowRight, Languages } from 'lucide-react';
 
 function OAuthConsentForm() {
   const searchParams = useSearchParams();
@@ -13,6 +13,33 @@ function OAuthConsentForm() {
   const state = searchParams.get('state') || '';
   const codeChallenge = searchParams.get('code_challenge') || undefined;
   const codeChallengeMethod = searchParams.get('code_challenge_method') || undefined;
+  const requestedLocale = searchParams.get('ui_locales') || '';
+  const [locale, setLocale] = useState<'en' | 'ar'>(requestedLocale.toLowerCase().startsWith('ar') ? 'ar' : 'en');
+  const rtl = locale === 'ar';
+  const copy = {
+    en: {
+      page: 'OAuth2 Authorization', title: 'Approve AI Client Connection',
+      description: 'Enter your 8-digit approval access key to authorize this OAuth2 client to access your Coolify gateway.',
+      missing: 'Missing required OAuth2 query parameters (client_id and redirect_uri).',
+      approved: 'Authorization approved. Redirecting back to client...',
+      client: 'Client ID', callback: 'Callback URI', scopes: 'Requested Scopes',
+      key: '8-Digit Approval Access Key', deny: 'Deny', approve: 'Approve & Issue Code',
+      approving: 'Approving...', invalid: 'Enter the 8-digit numeric approval access key.',
+      badKey: 'Invalid 8-digit approval access key.', network: 'Network error while authorizing client.',
+      loading: 'Loading authorization request...', show: 'العربية',
+    },
+    ar: {
+      page: 'تفويض OAuth2', title: 'الموافقة على اتصال التطبيق الذكي',
+      description: 'أدخل مفتاح الموافقة المكوّن من 8 أرقام للسماح لهذا العميل بالوصول إلى بوابة Coolify.',
+      missing: 'معلمات طلب OAuth2 المطلوبة غير موجودة (client_id و redirect_uri).',
+      approved: 'تمت الموافقة. جارٍ الرجوع إلى التطبيق...',
+      client: 'معرّف العميل', callback: 'عنوان إعادة التوجيه', scopes: 'الصلاحيات المطلوبة',
+      key: 'مفتاح الموافقة (8 أرقام)', deny: 'رفض', approve: 'موافقة وإصدار الرمز',
+      approving: 'جارٍ الموافقة...', invalid: 'أدخل مفتاح موافقة مكوّناً من 8 أرقام.',
+      badKey: 'مفتاح الموافقة غير صحيح.', network: 'حدث خطأ في الاتصال أثناء تفويض العميل.',
+      loading: 'جارٍ تحميل طلب التفويض...', show: 'English',
+    },
+  }[locale];
 
   const [approvalKey, setApprovalKey] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +53,7 @@ function OAuthConsentForm() {
     setError(null);
 
     if (!/^\d{8}$/.test(approvalKey.trim())) {
-      setError('Enter the 8-digit numeric approval access key.');
+      setError(copy.invalid);
       return;
     }
 
@@ -47,7 +74,7 @@ function OAuthConsentForm() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error_description || 'Invalid 8-digit approval access key.');
+        setError(data.error_description || copy.badKey);
         return;
       }
 
@@ -56,7 +83,7 @@ function OAuthConsentForm() {
         window.location.assign(data.redirectTo);
       }
     } catch {
-      setError('Network error while authorizing client.');
+      setError(copy.network);
     } finally {
       setSubmitting(false);
     }
@@ -65,7 +92,7 @@ function OAuthConsentForm() {
   const isMissingParams = !clientId || !redirectUri;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+    <div dir={rtl ? "rtl" : "ltr"} lang={locale} className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -73,7 +100,8 @@ function OAuthConsentForm() {
               Coolify
             </Link>
             <span className="text-slate-300" aria-hidden="true">/</span>
-            <span className="text-sm font-medium text-slate-600">OAuth2 Authorization</span>
+            <span className="text-sm font-medium text-slate-600">{copy.page}</span>
+            <button type="button" onClick={() => setLocale(locale === "ar" ? "en" : "ar")} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Languages className="h-3.5 w-3.5" />{copy.show}</button>
           </div>
         </div>
       </header>
@@ -85,24 +113,20 @@ function OAuthConsentForm() {
               <Shield className="w-4 h-4" />
               <span>Coolify OAuth2-Only Gateway</span>
             </div>
-            <h1 className="text-xl font-bold text-slate-900">
-              Approve AI Client Connection
-            </h1>
-            <p className="text-sm text-slate-600">
-              Enter your 8-digit approval access key to authorize this OAuth2 client to access your Coolify gateway.
-            </p>
+            <h1 className="text-xl font-bold text-slate-900">{copy.title}</h1>
+            <p className="text-sm text-slate-600">{copy.description}</p>
           </div>
 
           {isMissingParams ? (
             <div className="p-4 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>Missing required OAuth2 query parameters (client_id and redirect_uri).</span>
+              <span>{copy.missing}</span>
             </div>
           ) : approvedRedirect ? (
             <div className="p-4 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-2">
               <div className="flex items-center gap-2 font-semibold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Authorization approved. Redirecting back to client...</span>
+                <span>{copy.approved}</span>
               </div>
               <div className="font-mono break-all text-emerald-700">{approvedRedirect}</div>
             </div>
@@ -110,17 +134,17 @@ function OAuthConsentForm() {
             <>
               <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 bg-slate-50/50 text-xs">
                 <div className="px-4 py-3 flex items-center justify-between gap-3">
-                  <span className="text-slate-500 font-medium">Client ID</span>
+                  <span className="text-slate-500 font-medium">{copy.client}</span>
                   <code className="font-mono text-slate-900 truncate">{clientId}</code>
                 </div>
                 <div className="px-4 py-3 flex items-center justify-between gap-3">
-                  <span className="text-slate-500 font-medium">Callback URI</span>
+                  <span className="text-slate-500 font-medium">{copy.callback}</span>
                   <code className="font-mono text-slate-900 truncate max-w-[260px]" title={redirectUri}>
                     {redirectUri}
                   </code>
                 </div>
                 <div className="px-4 py-3 space-y-1.5">
-                  <span className="text-slate-500 font-medium block">Requested Scopes</span>
+                  <span className="text-slate-500 font-medium block">{copy.scopes}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {scopesList.map((s) => (
                       <code key={s} className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-slate-800">
@@ -141,7 +165,7 @@ function OAuthConsentForm() {
 
                 <div>
                   <label htmlFor="consent-approval-key" className="block text-sm font-medium text-slate-800 mb-1.5">
-                    8-Digit Approval Access Key
+                    {copy.key}
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -163,14 +187,14 @@ function OAuthConsentForm() {
                     href="/"
                     className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors"
                   >
-                    Deny
+                    {copy.deny}
                   </Link>
                   <button
                     type="submit"
                     disabled={submitting}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    <span>{submitting ? 'Approving...' : 'Approve & Issue Code'}</span>
+                    <span>{submitting ? copy.approving : copy.approve}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>

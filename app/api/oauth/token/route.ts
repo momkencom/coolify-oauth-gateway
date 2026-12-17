@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
   const resolvedClientName = registeredClient?.name || clientId || 'OAuth2 Client';
 
   // If the client is registered with a secret and no PKCE verifier was used, verify client_secret
-  if (registeredClient && clientSecret && registeredClient.clientSecret !== clientSecret) {
+  if (registeredClient && registeredClient.clientSecret && clientSecret && registeredClient.clientSecret !== clientSecret) {
     return NextResponse.json(
       { error: 'invalid_client', error_description: 'Client authentication failed' },
       { status: 401 }

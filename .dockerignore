@@ -11,3 +11,7 @@ node_modules
 coverage
 Dockerfile
 docker-compose.yml
+
+/data
+*.sqlite
+*.sqlite-*

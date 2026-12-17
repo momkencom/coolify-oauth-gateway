@@ -10,7 +10,7 @@ export interface UpstreamConfigPublic {
   configured: boolean;
   approvalKeyConfigured: boolean;
   bootstrapRequired: boolean;
-  source: 'env' | 'runtime' | null;
+  source: 'database' | 'env' | 'runtime' | null;
   targetType: UpstreamTargetType | null;
   targetUrl: string | null;
   maskedToken: string | null;

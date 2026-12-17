@@ -4,3 +4,19 @@
   --font-sans: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
+
+html[lang="ar"], [lang="ar"] {
+  font-family: var(--font-arabic), Tahoma, Arial, sans-serif;
+}
+
+[dir="rtl"] {
+  text-align: start;
+}
+
+[dir="rtl"] input,
+[dir="rtl"] textarea,
+[dir="rtl"] code,
+[dir="rtl"] pre {
+  text-align: left;
+  direction: ltr;
+}

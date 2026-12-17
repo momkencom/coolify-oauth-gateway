@@ -6,8 +6,6 @@ services:
     image: coolify-oauth2-gateway:latest
     container_name: coolify-oauth2-gateway
     restart: unless-stopped
-    # Keep the application reachable on the Coolify Docker network only.
-    # Do not publish port 3000 on the host; it may already be in use.
     expose:
       - "3000"
     environment:
@@ -15,7 +13,13 @@ services:
       - PORT=3000
       - HOSTNAME=0.0.0.0
       - APP_URL=${APP_URL:-http://localhost:3000}
+      - SQLITE_PATH=/data/oauth.sqlite
+      # One-time migration only: imported into SQLite when the database is empty.
       - COOLIFY_UPSTREAM_TYPE=${COOLIFY_UPSTREAM_TYPE:-coolify_api}
       - COOLIFY_URL=${COOLIFY_URL:-}
       - COOLIFY_API_TOKEN=${COOLIFY_API_TOKEN:-}
       - OAUTH_APPROVAL_KEY=${OAUTH_APPROVAL_KEY:-}
+    volumes:
+      - coolify-oauth2-data:/data
+volumes:
+  coolify-oauth2-data:
