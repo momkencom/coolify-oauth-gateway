@@ -85,6 +85,7 @@ export async function POST(req: NextRequest) {
     const codeChallenge = typeof body.codeChallenge === 'string' ? body.codeChallenge : null;
     const codeChallengeMethod = typeof body.codeChallengeMethod === 'string' ? body.codeChallengeMethod : null;
     const approvalKey = typeof body.approvalKey === 'string' ? body.approvalKey.trim() : '';
+    const action = body.action === 'deny' ? 'deny' : 'approve';
 
     if (!clientId || !redirectUri || !isValidRedirectUri(redirectUri)) {
       return NextResponse.json({ error: 'invalid_request', error_description: 'Valid clientId and redirectUri are required.' }, { status: 400 });
@@ -101,6 +102,16 @@ export async function POST(req: NextRequest) {
     }
     if (!isValidS256Challenge(codeChallenge, codeChallengeMethod)) {
       return NextResponse.json({ error: 'invalid_request', error_description: 'PKCE with S256 is required.' }, { status: 400 });
+    }
+
+    if (action === 'deny') {
+      const deniedRedirect = new URL(redirectUri);
+      deniedRedirect.searchParams.set('error', 'access_denied');
+      deniedRedirect.searchParams.set('error_description', 'The resource owner denied the authorization request.');
+      if (state) deniedRedirect.searchParams.set('state', state);
+      return NextResponse.json({ success: true, denied: true, redirectTo: deniedRedirect.toString() }, {
+        headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
+      });
     }
 
     const adminToken = extractBearerToken(req.headers.get('authorization'));
