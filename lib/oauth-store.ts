@@ -29,6 +29,18 @@ interface PersistentOAuthState {
 
 const initialClients: OAuthClient[] = [
   {
+    id: 'client_chatgpt_connector',
+    clientId: 'coolify_ai_9e18a52e8478',
+    clientSecret: '',
+    name: 'ChatGPT Connector',
+    description: 'Public OAuth2 client using PKCE for the ChatGPT Coolify connector.',
+    redirectUris: ['https://chatgpt.com/connector/oauth/m-QlyyhRXsrs'],
+    grants: ['authorization_code'],
+    scopes: ['coolify:read', 'coolify:write', 'coolify:deploy', 'servers:manage', 'databases:manage', 'mcp:execute'],
+    isTrusted: true,
+    createdAt: '2026-12-17T00:00:00.000Z',
+  },
+  {
     id: 'client_chatgpt',
     clientId: 'coolify_gpt_client_849201',
     clientSecret: 'cs_live_9f8e7d6c5b4a3z2y1w',
