@@ -1,0 +1,77 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { oauthStore } from '@/lib/oauth-store';
+import { validateClientInput } from '@/lib/client-utils';
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  const existing = oauthStore.getClientById(id);
+  if (!existing) {
+    return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  }
+
+  try {
+    const body = await req.json();
+
+    if (body.action === 'rotate_secret') {
+      const updated = oauthStore.rotateClientSecret(id);
+      return NextResponse.json({
+        client: updated ? { ...updated, activeTokenCount: oauthStore.getActiveTokensCountForClient(updated.clientId) } : null,
+      });
+    }
+
+    const name = typeof body.name === 'string' ? body.name : existing.name;
+    const description = typeof body.description === 'string' ? body.description : existing.description;
+    const redirectUrisText = Array.isArray(body.redirectUris)
+      ? body.redirectUris.join('\n')
+      : typeof body.redirectUrisText === 'string'
+      ? body.redirectUrisText
+      : existing.redirectUris.join('\n');
+    const scopes = Array.isArray(body.scopes) ? body.scopes : existing.scopes;
+    const grants = Array.isArray(body.grants) ? body.grants : existing.grants;
+
+    const validation = validateClientInput({
+      name,
+      description,
+      redirectUrisText,
+      scopes,
+      grants,
+    });
+
+    if (!validation.valid) {
+      return NextResponse.json(
+        { error: 'validation_error', errors: validation.errors },
+        { status: 400 }
+      );
+    }
+
+    const updated = oauthStore.updateClient(id, {
+      name: name.trim(),
+      description: description.trim(),
+      redirectUris: validation.parsedRedirectUris,
+      scopes,
+      grants,
+      isTrusted: typeof body.isTrusted === 'boolean' ? body.isTrusted : existing.isTrusted,
+    });
+
+    return NextResponse.json({
+      client: updated ? { ...updated, activeTokenCount: oauthStore.getActiveTokensCountForClient(updated.clientId) } : null,
+    });
+  } catch {
+    return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
+  }
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  const deleted = oauthStore.deleteClient(id);
+  if (!deleted) {
+    return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  }
+  return NextResponse.json({ success: true });
+}

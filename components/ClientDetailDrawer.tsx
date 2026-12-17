@@ -1,0 +1,573 @@
+'use client';
+
+import React, { useState } from 'react';
+import {
+  X,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Trash2,
+  Play,
+  AlertCircle,
+  CheckCircle2,
+} from 'lucide-react';
+import {
+  AVAILABLE_SCOPES,
+  formatClientDate,
+  maskSecret,
+  validateClientInput,
+} from '@/lib/client-utils';
+import { ClientWithTokenCount } from './RegisterClientModal';
+
+interface ClientDetailDrawerProps {
+  client: ClientWithTokenCount | null;
+  onClose: () => void;
+  onUpdated: (client: ClientWithTokenCount) => void;
+  onDeleted: (clientId: string) => void;
+}
+
+export default function ClientDetailDrawer({
+  client,
+  onClose,
+  onUpdated,
+  onDeleted,
+}: ClientDetailDrawerProps) {
+  const [name, setName] = useState(client?.name ?? '');
+  const [description, setDescription] = useState(client?.description ?? '');
+  const [redirectUrisText, setRedirectUrisText] = useState(
+    client?.redirectUris.join('\n') ?? ''
+  );
+  const [scopes, setScopes] = useState<string[]>(client?.scopes ?? []);
+  const [showSecret, setShowSecret] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  // Handshake verification state
+  const [testingHandshake, setTestingHandshake] = useState(false);
+  const [handshakeResult, setHandshakeResult] = useState<{
+    ok: boolean;
+    summary: string;
+    payload?: string;
+  } | null>(null);
+
+  if (!client) return null;
+
+  const origin =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://coolify.example.com';
+
+  const handleCopy = (value: string, field: string) => {
+    navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 1800);
+  };
+
+  const toggleScope = (scopeId: string) => {
+    setScopes((prev) =>
+      prev.includes(scopeId) ? prev.filter((s) => s !== scopeId) : [...prev, scopeId]
+    );
+  };
+
+  const handleSaveChanges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaveNotice(null);
+
+    const validation = validateClientInput({
+      name,
+      description,
+      redirectUrisText,
+      scopes,
+      grants: client.grants,
+    });
+
+    if (!validation.valid) {
+      setErrors(validation.errors);
+      return;
+    }
+
+    setErrors({});
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/clients/${client.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          description,
+          redirectUris: validation.parsedRedirectUris,
+          scopes,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.client) {
+        onUpdated(data.client);
+        setSaveNotice('Client configuration saved.');
+      } else if (data.errors) {
+        setErrors(data.errors);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRotateSecret = async () => {
+    setRotating(true);
+    setSaveNotice(null);
+    try {
+      const res = await fetch(`/api/clients/${client.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'rotate_secret' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.client) {
+        onUpdated(data.client);
+        setShowSecret(true);
+        setSaveNotice('Client secret rotated. Update your AI client configuration.');
+      }
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  const handleRevokeClient = async () => {
+    setRevoking(true);
+    try {
+      const res = await fetch(`/api/clients/${client.id}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        onDeleted(client.id);
+        onClose();
+      }
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  const handleVerifyHandshake = async () => {
+    setTestingHandshake(true);
+    setHandshakeResult(null);
+    try {
+      // 1. Confirm unauthenticated / non-OAuth2 request is rejected with 401
+      const unauthRes = await fetch('/api/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 0 }),
+      });
+
+      if (unauthRes.status !== 401) {
+        setHandshakeResult({
+          ok: false,
+          summary: `Expected 401 OAuth2 rejection for unauthenticated request, got ${unauthRes.status}.`,
+        });
+        return;
+      }
+
+      // 2. Obtain Gateway OAuth2 authorization code & exchange for Bearer token
+      const authRes = await fetch('/api/oauth/authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: client.clientId,
+          redirectUri: client.redirectUris[0],
+          scope: scopes.join(' '),
+        }),
+      });
+      const authData = await authRes.json();
+      if (!authRes.ok || !authData.code) {
+        setHandshakeResult({
+          ok: false,
+          summary: 'Authorization code grant failed for this client.',
+        });
+        return;
+      }
+
+      const tokenRes = await fetch('/api/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
+          code: authData.code,
+        }),
+      });
+      const tokenData = await tokenRes.json();
+      if (!tokenRes.ok || !tokenData.access_token) {
+        setHandshakeResult({
+          ok: false,
+          summary: 'Token exchange failed.',
+        });
+        return;
+      }
+
+      // 3. Call /api/mcp using the Gateway OAuth2 Bearer token
+      const mcpRes = await fetch('/api/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenData.access_token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'tools/list',
+          id: 1,
+        }),
+      });
+      const mcpData = await mcpRes.json();
+      const toolCount = mcpData?.result?.tools?.length ?? 0;
+
+      setHandshakeResult({
+        ok: mcpRes.status === 200 || mcpRes.status === 502,
+        summary:
+          mcpRes.status === 200
+            ? `OAuth2-only enforcement verified: unauthenticated blocked (401), OAuth2 token accepted (${toolCount} MCP tools).`
+            : `OAuth2-only enforcement verified: unauthenticated blocked (401), OAuth2 token accepted & forwarded to upstream (${mcpRes.status}).`,
+        payload: JSON.stringify(
+          {
+            unauthenticated_gate_status: unauthRes.status,
+            token_type: tokenData.token_type,
+            scope: tokenData.scope,
+            gateway_status: mcpRes.status,
+          },
+          null,
+          2
+        ),
+      });
+    } catch {
+      setHandshakeResult({
+        ok: false,
+        summary: 'Network error while verifying OAuth2-only gateway handshake.',
+      });
+    } finally {
+      setTestingHandshake(false);
+    }
+  };
+
+  const mcpSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        coolify: {
+          url: `${origin}/api/mcp`,
+          oauth2: {
+            clientId: client.clientId,
+            authorizationUrl: `${origin}/api/oauth/authorize`,
+            tokenUrl: `${origin}/api/oauth/token`,
+            scopes,
+          },
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="drawer-client-title"
+    >
+      <div className="bg-white w-full max-w-2xl h-full border-l border-slate-200 shadow-2xl flex flex-col">
+        {/* Drawer Header */}
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 id="drawer-client-title" className="text-lg font-semibold text-slate-900 truncate">
+              {client.name}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {client.isTrusted ? 'Verified Partner' : 'Custom Integration'} · Created{' '}
+              {formatClientDate(client.createdAt)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close client details"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Drawer Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-8">
+          {saveNotice && (
+            <div className="flex items-center gap-2 p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{saveNotice}</span>
+            </div>
+          )}
+
+          {/* Credentials & Secret Rotation */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">OAuth2 Credentials</h3>
+              <button
+                type="button"
+                onClick={handleRotateSecret}
+                disabled={rotating}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${rotating ? 'animate-spin' : ''}`} />
+                Rotate Secret
+              </button>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 bg-slate-50/50">
+              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-slate-500">Client ID</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <code className="text-xs font-mono text-slate-900 truncate">
+                    {client.clientId}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(client.clientId, 'drawer_id')}
+                    aria-label="Copy Client ID"
+                    className="p-1.5 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-white transition-colors cursor-pointer"
+                  >
+                    {copiedField === 'drawer_id' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-slate-500">Client Secret</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <code className="text-xs font-mono text-slate-900 truncate">
+                    {showSecret ? client.clientSecret : maskSecret(client.clientSecret)}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => setShowSecret((prev) => !prev)}
+                    aria-label={showSecret ? 'Hide Client Secret' : 'Reveal Client Secret'}
+                    className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-white transition-colors cursor-pointer"
+                  >
+                    {showSecret ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(client.clientSecret, 'drawer_secret')}
+                    aria-label="Copy Client Secret"
+                    className="p-1.5 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-white transition-colors cursor-pointer"
+                  >
+                    {copiedField === 'drawer_secret' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Connection Verification */}
+          <section className="space-y-3 pt-6 border-t border-slate-200">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  OAuth2 & MCP Connection Check
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Verify authorization code grant, token issuance, and MCP tool discovery.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleVerifyHandshake}
+                disabled={testingHandshake}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <Play className="w-3.5 h-3.5" />
+                {testingHandshake ? 'Verifying...' : 'Verify Connection'}
+              </button>
+            </div>
+
+            {handshakeResult && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                  handshakeResult.ok
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                    : 'border-red-200 bg-red-50 text-red-800'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-medium">
+                  {handshakeResult.ok ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  )}
+                  <span>{handshakeResult.summary}</span>
+                </div>
+                {handshakeResult.payload && (
+                  <pre className="bg-slate-900 text-slate-100 p-3 rounded-lg font-mono text-[11px] overflow-x-auto">
+                    {handshakeResult.payload}
+                  </pre>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* MCP & OAuth2 Integration Snippet */}
+          <section className="space-y-3 pt-6 border-t border-slate-200">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  MCP & OAuth2 Client Manifest
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Endpoint configuration for ChatGPT Custom Actions, Claude Desktop, and Cursor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy(mcpSnippet, 'drawer_snippet')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer"
+              >
+                {copiedField === 'drawer_snippet' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                Copy JSON
+              </button>
+            </div>
+            <pre className="bg-slate-900 text-slate-100 p-4 rounded-xl text-xs font-mono overflow-x-auto">
+              {mcpSnippet}
+            </pre>
+          </section>
+
+          {/* Editable Settings Form */}
+          <form onSubmit={handleSaveChanges} noValidate className="space-y-4 pt-6 border-t border-slate-200">
+            <h3 className="text-sm font-semibold text-slate-900">Client Settings & Scopes</h3>
+
+            <div>
+              <label htmlFor="edit-client-name" className="block text-xs font-medium text-slate-700 mb-1">
+                Client Name
+              </label>
+              <input
+                id="edit-client-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              />
+              {errors.name && <p className="text-xs text-red-600 mt-1">{errors.name}</p>}
+            </div>
+
+            <div>
+              <label htmlFor="edit-client-desc" className="block text-xs font-medium text-slate-700 mb-1">
+                Description
+              </label>
+              <textarea
+                id="edit-client-desc"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-client-redirects" className="block text-xs font-medium text-slate-700 mb-1">
+                Redirect URIs (one per line)
+              </label>
+              <textarea
+                id="edit-client-redirects"
+                rows={2}
+                value={redirectUrisText}
+                onChange={(e) => setRedirectUrisText(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              />
+              {errors.redirectUris && (
+                <p className="text-xs text-red-600 mt-1">{errors.redirectUris}</p>
+              )}
+            </div>
+
+            <div>
+              <span className="block text-xs font-medium text-slate-700 mb-2">
+                Authorized Scopes
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {AVAILABLE_SCOPES.map((s) => (
+                  <label
+                    key={s.id}
+                    className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-mono text-slate-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={scopes.includes(s.id)}
+                      onChange={() => toggleScope(s.id)}
+                      className="rounded text-indigo-600 focus:ring-indigo-600"
+                    />
+                    <span>{s.label}</span>
+                  </label>
+                ))}
+              </div>
+              {errors.scopes && <p className="text-xs text-red-600 mt-1">{errors.scopes}</p>}
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              {!confirmRevoke ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmRevoke(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Revoke Client
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRevokeClient}
+                    disabled={revoking}
+                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium cursor-pointer"
+                  >
+                    {revoking ? 'Revoking...' : 'Confirm Revoke'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRevoke(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Keep
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {saving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

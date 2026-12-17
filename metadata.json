@@ -1,0 +1,6 @@
+{
+  "name": "Coolify OAuth2 & MCP Server Hub",
+  "description": "Secure OAuth2 authentication, token management, and Model Context Protocol (MCP) server for ChatGPT and AI clients to connect securely to Coolify infrastructure.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
