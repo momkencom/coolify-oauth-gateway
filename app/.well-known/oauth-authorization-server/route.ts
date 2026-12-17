@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
     grant_types_supported: ['authorization_code', 'refresh_token'],
     token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', 'none'],
     code_challenge_methods_supported: ['S256'],
+    resource_parameter_supported: true,
   }, {
     headers: { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=600' },
   });
