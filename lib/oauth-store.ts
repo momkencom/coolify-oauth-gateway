@@ -366,6 +366,7 @@ class OAuthStore {
   issueStatelessAuthCode(params: {
     clientId: string;
     redirectUri: string;
+    resource: string;
     scopes: string[];
     codeChallenge?: string;
     codeChallengeMethod?: string;
@@ -375,6 +376,7 @@ class OAuthStore {
       jti: crypto.randomBytes(10).toString('hex'),
       clientId: params.clientId,
       redirectUri: params.redirectUri,
+      resource: params.resource,
       scopes: params.scopes,
       codeChallenge: params.codeChallenge,
       codeChallengeMethod: params.codeChallengeMethod,
@@ -396,7 +398,7 @@ class OAuthStore {
     return payload;
   }
 
-  issueStatelessTokenPair(clientId: string, clientName: string, scopes: string[]) {
+  issueStatelessTokenPair(clientId: string, clientName: string, scopes: string[], audience: string) {
     const now = Date.now();
     const accessJti = crypto.randomBytes(12).toString('hex');
     const refreshJti = crypto.randomBytes(12).toString('hex');
@@ -409,6 +411,7 @@ class OAuthStore {
         clientId,
         clientName,
         scopes,
+        aud: audience,
         iat: now,
         exp: now + 30 * 86400 * 1000,
       });
@@ -421,6 +424,7 @@ class OAuthStore {
         clientId,
         clientName,
         scopes,
+        aud: audience,
         iat: now,
         exp: now + 90 * 86400 * 1000,
       });

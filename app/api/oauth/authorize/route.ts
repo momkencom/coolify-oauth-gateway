@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { isValidRedirectUri, AVAILABLE_SCOPES } from '@/lib/client-utils';
 import { extractBearerToken } from '@/lib/gateway-utils';
+import { getCanonicalMcpResource, resolveMcpResource } from '@/lib/oauth-crypto';
 
 function getPublicOrigin(req: NextRequest): string {
   const configuredUrl = process.env.APP_URL?.trim();
@@ -37,6 +38,9 @@ export async function GET(req: NextRequest) {
   const clientId = searchParams.get('client_id');
   const redirectUri = searchParams.get('redirect_uri');
   const responseType = searchParams.get('response_type') || 'code';
+  const resourceValues = searchParams.getAll('resource');
+  const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
+  const resource = resourceValues.length <= 1 ? resolveMcpResource(resourceValues[0] ?? null, expectedResource) : null;
 
   if (!oauthStore.isGatewayConfigured()) {
     return NextResponse.json({
@@ -47,6 +51,10 @@ export async function GET(req: NextRequest) {
 
   if (responseType !== 'code' || !clientId || !redirectUri || !isValidRedirectUri(redirectUri)) {
     return NextResponse.json({ error: 'invalid_request', error_description: 'Invalid response_type, client_id, or redirect_uri.' }, { status: 400 });
+  }
+
+  if (!resource) {
+    return NextResponse.json({ error: 'invalid_target', error_description: 'The requested resource is not supported by this authorization server.' }, { status: 400 });
   }
 
   const knownClient = oauthStore.getClientByClientId(clientId);
@@ -68,6 +76,7 @@ export async function GET(req: NextRequest) {
 
   const consentUrl = new URL('/oauth/authorize', getPublicOrigin(req));
   searchParams.forEach((value, key) => consentUrl.searchParams.set(key, value));
+  consentUrl.searchParams.set('resource', resource);
   return NextResponse.redirect(consentUrl.toString());
 }
 
@@ -84,8 +93,14 @@ export async function POST(req: NextRequest) {
     const state = typeof body.state === 'string' ? body.state : '';
     const codeChallenge = typeof body.codeChallenge === 'string' ? body.codeChallenge : null;
     const codeChallengeMethod = typeof body.codeChallengeMethod === 'string' ? body.codeChallengeMethod : null;
+    const requestedResource = body.resource === undefined ? null : typeof body.resource === 'string' ? body.resource : '';
+    const resource = resolveMcpResource(requestedResource, getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL));
     const approvalKey = typeof body.approvalKey === 'string' ? body.approvalKey.trim() : '';
     const action = body.action === 'deny' ? 'deny' : 'approve';
+
+    if (!resource) {
+      return NextResponse.json({ error: 'invalid_target', error_description: 'The requested resource is not supported by this authorization server.' }, { status: 400 });
+    }
 
     if (!clientId || !redirectUri || !isValidRedirectUri(redirectUri)) {
       return NextResponse.json({ error: 'invalid_request', error_description: 'Valid clientId and redirectUri are required.' }, { status: 400 });
@@ -124,6 +139,7 @@ export async function POST(req: NextRequest) {
     const code = oauthStore.issueStatelessAuthCode({
       clientId,
       redirectUri,
+      resource,
       scopes: requestedScopes,
       codeChallenge,
       codeChallengeMethod,

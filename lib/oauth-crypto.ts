@@ -6,6 +6,7 @@ export interface SignedCodePayload {
   jti: string;
   clientId: string;
   redirectUri: string;
+  resource: string;
   scopes: string[];
   codeChallenge?: string;
   codeChallengeMethod?: string;
@@ -18,6 +19,7 @@ export interface SignedTokenPayload {
   clientId: string;
   clientName: string;
   scopes: string[];
+  aud?: string;
   iat: number;
   exp: number;
 }
@@ -159,4 +161,44 @@ export function verifyPkceChallenge(
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
   return false;
+}
+
+
+export function getCanonicalMcpResource(requestOrigin: string, configuredAppUrl?: string): string {
+  let origin = requestOrigin;
+  if (configuredAppUrl?.trim()) {
+    try {
+      const configured = new URL(configuredAppUrl);
+      if (configured.protocol === 'https:' || (configured.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(configured.hostname))) {
+        origin = configured.origin;
+      }
+    } catch {
+      // Fall back to the trusted request origin when APP_URL is malformed.
+    }
+  }
+
+  const parsedOrigin = new URL(origin);
+  if (parsedOrigin.protocol !== 'https:' && !(parsedOrigin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsedOrigin.hostname))) {
+    throw new Error('The MCP resource origin must use HTTPS outside localhost.');
+  }
+  return new URL('/mcp', parsedOrigin.origin).toString();
+}
+
+export function resolveMcpResource(requested: string | null, expected: string): string | null {
+  if (requested === null) return expected;
+  if (typeof requested !== 'string' || !requested.trim()) return null;
+  try {
+    const resource = new URL(requested);
+    const expectedUrl = new URL(expected);
+    const secure = resource.protocol === 'https:' ||
+      (resource.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(resource.hostname));
+    if (!secure || resource.username || resource.password || resource.hash || resource.toString() !== expectedUrl.toString()) return null;
+    return expectedUrl.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function hasMcpAudience(audience: string | undefined, expected: string): boolean {
+  return typeof audience === 'string' && audience === expected;
 }

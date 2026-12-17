@@ -9,6 +9,9 @@ import {
   verifyApprovalKeyHash,
   verifyPlaintextApprovalKey,
   verifyPkceChallenge,
+  getCanonicalMcpResource,
+  resolveMcpResource,
+  hasMcpAudience,
   SignedTokenPayload,
 } from './oauth-crypto';
 
@@ -68,4 +71,35 @@ test('verifyPkceChallenge verifies S256 and plain code challenges accurately', (
   assert.equal(verifyPkceChallenge(verifier, s256Challenge, 'S256'), true);
   assert.equal(verifyPkceChallenge('wrong-verifier', s256Challenge, 'S256'), false);
   assert.equal(verifyPkceChallenge(verifier, verifier, 'plain'), true);
+});
+
+
+const canonicalMcpResource = 'https://coolify.dev.momken.com/mcp';
+
+test('canonical MCP resource uses the public origin and rejects insecure remote origins', () => {
+  assert.equal(getCanonicalMcpResource('https://coolify.dev.momken.com'), canonicalMcpResource);
+  assert.equal(getCanonicalMcpResource('http://localhost:3000', 'https://coolify.dev.momken.com/'), canonicalMcpResource);
+  assert.throws(() => getCanonicalMcpResource('http://coolify.dev.momken.com'));
+});
+
+test('resource indicator defaults when omitted and only accepts the exact MCP URI', () => {
+  assert.equal(resolveMcpResource(null, canonicalMcpResource), canonicalMcpResource);
+  assert.equal(resolveMcpResource(canonicalMcpResource, canonicalMcpResource), canonicalMcpResource);
+  assert.equal(resolveMcpResource('https://coolify.dev.momken.com:443/mcp', canonicalMcpResource), canonicalMcpResource);
+  for (const value of [
+    'https://attacker.example/mcp',
+    'https://coolify.dev.momken.com/api/mcp',
+    'https://coolify.dev.momken.com/mcp?tenant=other',
+    'https://coolify.dev.momken.com/mcp#fragment',
+    'https://user:pass@coolify.dev.momken.com/mcp',
+    'http://coolify.dev.momken.com/mcp',
+    'not-a-uri',
+    '',
+  ]) assert.equal(resolveMcpResource(value, canonicalMcpResource), null, value);
+});
+
+test('MCP resource server requires an exact token audience match', () => {
+  assert.equal(hasMcpAudience(canonicalMcpResource, canonicalMcpResource), true);
+  assert.equal(hasMcpAudience(undefined, canonicalMcpResource), false);
+  assert.equal(hasMcpAudience('https://attacker.example/mcp', canonicalMcpResource), false);
 });

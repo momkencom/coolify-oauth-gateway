@@ -9,6 +9,7 @@ function OAuthConsentForm() {
   const searchParams = useSearchParams();
   const clientId = searchParams.get('client_id') || '';
   const redirectUri = searchParams.get('redirect_uri') || '';
+  const resource = searchParams.get('resource') || '';
   const scope = searchParams.get('scope') || 'coolify:read mcp:execute';
   const state = searchParams.get('state') || '';
   const codeChallenge = searchParams.get('code_challenge') || undefined;
@@ -22,7 +23,7 @@ function OAuthConsentForm() {
       description: 'Enter your 8-digit approval access key to authorize this OAuth2 client to access your Coolify gateway.',
       missing: 'Missing required OAuth2 query parameters (client_id and redirect_uri).',
       approved: 'Authorization approved. Redirecting back to client...', denied: 'Authorization denied. Returning to client...',
-      client: 'Client ID', callback: 'Callback URI', scopes: 'Requested Scopes',
+      client: 'Client ID', callback: 'Callback URI', resource: 'Resource', scopes: 'Requested Scopes',
       key: '8-Digit Approval Access Key', deny: 'Deny', approve: 'Approve & Issue Code',
       approving: 'Approving...', denying: 'Denying...', invalid: 'Enter the 8-digit numeric approval access key.',
       badKey: 'Invalid 8-digit approval access key.', network: 'Network error while authorizing client.',
@@ -33,7 +34,7 @@ function OAuthConsentForm() {
       description: 'أدخل مفتاح الموافقة المكوّن من 8 أرقام للسماح لهذا العميل بالوصول إلى بوابة Coolify.',
       missing: 'معلمات طلب OAuth2 المطلوبة غير موجودة (client_id و redirect_uri).',
       approved: 'تمت الموافقة. جارٍ الرجوع إلى التطبيق...', denied: 'تم رفض التفويض. جارٍ الرجوع إلى التطبيق...',
-      client: 'معرّف العميل', callback: 'عنوان إعادة التوجيه', scopes: 'الصلاحيات المطلوبة',
+      client: 'معرّف العميل', callback: 'عنوان إعادة التوجيه', resource: 'المورد', scopes: 'الصلاحيات المطلوبة',
       key: 'مفتاح الموافقة (8 أرقام)', deny: 'رفض', approve: 'موافقة وإصدار الرمز',
       approving: 'جارٍ الموافقة...', denying: 'جارٍ الرفض...', invalid: 'أدخل مفتاح موافقة مكوّناً من 8 أرقام.',
       badKey: 'مفتاح الموافقة غير صحيح.', network: 'حدث خطأ في الاتصال أثناء تفويض العميل.',
@@ -66,6 +67,7 @@ function OAuthConsentForm() {
         body: JSON.stringify({
           clientId,
           redirectUri,
+          resource,
           scope,
           state,
           codeChallenge,
@@ -101,6 +103,7 @@ function OAuthConsentForm() {
           action: 'deny',
           clientId,
           redirectUri,
+          resource,
           scope,
           state,
           codeChallenge,
@@ -184,6 +187,10 @@ function OAuthConsentForm() {
                   <code className="font-mono text-slate-900 truncate max-w-[260px]" title={redirectUri}>
                     {redirectUri}
                   </code>
+                </div>
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <span className="text-slate-500 font-medium">{copy.resource}</span>
+                  <code className="font-mono text-slate-900 truncate max-w-[260px]" title={resource}>{resource}</code>
                 </div>
                 <div className="px-4 py-3 space-y-1.5">
                   <span className="text-slate-500 font-medium block">{copy.scopes}</span>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { parseMcpResponseBody } from '@/lib/mcp-server';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
+import { getCanonicalMcpResource, hasMcpAudience } from '@/lib/oauth-crypto';
 
 function unauthorizedMcpResponse(message: string) {
   return NextResponse.json(
@@ -50,6 +51,11 @@ export async function POST(req: NextRequest) {
     return unauthorizedMcpResponse(
       'Unauthorized: Invalid, expired, or non-OAuth2 token. Obtain an access token via /api/oauth/authorize and /api/oauth/token.'
     );
+  }
+
+  const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
+  if (!hasMcpAudience(tokenRecord.aud, expectedResource)) {
+    return unauthorizedMcpResponse('Access token audience does not match this MCP resource server.');
   }
 
   if (!tokenRecord.scopes.includes('mcp:execute') && !tokenRecord.scopes.includes('coolify:read')) {
@@ -169,8 +175,12 @@ export async function DELETE(req: NextRequest) {
   }
 
   const accessToken = extractBearerToken(req.headers.get('authorization'));
-  if (!accessToken || !oauthStore.verifyStatelessAccessToken(accessToken)) {
-    return unauthorizedMcpResponse('OAuth2 Bearer token required.');
+  const tokenRecord = accessToken ? oauthStore.verifyStatelessAccessToken(accessToken) : null;
+  if (!tokenRecord) return unauthorizedMcpResponse('OAuth2 Bearer token required.');
+
+  const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
+  if (!hasMcpAudience(tokenRecord.aud, expectedResource)) {
+    return unauthorizedMcpResponse('Access token audience does not match this MCP resource server.');
   }
 
   const endpoints = resolveUpstreamEndpoints(upstream.targetUrl, upstream.targetType);

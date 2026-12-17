@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
-import { verifyPkceChallenge } from '@/lib/oauth-crypto';
+import { verifyPkceChallenge, getCanonicalMcpResource, resolveMcpResource } from '@/lib/oauth-crypto';
 
 function tokenError(error: string, description: string, status = 400) {
   return NextResponse.json({ error, error_description: description }, { status });
@@ -18,6 +18,7 @@ export async function POST(req: NextRequest) {
   let refreshToken: string | null = null;
   let codeVerifier: string | null = null;
   let redirectUri: string | null = null;
+  let requestedResource: string | null = null;
 
   const contentType = req.headers.get('content-type') || '';
   try {
@@ -30,6 +31,8 @@ export async function POST(req: NextRequest) {
       refreshToken = formData.get('refresh_token') as string | null;
       codeVerifier = formData.get('code_verifier') as string | null;
       redirectUri = formData.get('redirect_uri') as string | null;
+      const resourceValue = formData.get('resource');
+      requestedResource = typeof resourceValue === 'string' ? resourceValue : resourceValue === null ? null : '';
     } else {
       const body = await req.json();
       clientId = typeof body.client_id === 'string' ? body.client_id : null;
@@ -39,6 +42,7 @@ export async function POST(req: NextRequest) {
       refreshToken = typeof body.refresh_token === 'string' ? body.refresh_token : null;
       codeVerifier = typeof body.code_verifier === 'string' ? body.code_verifier : null;
       redirectUri = typeof body.redirect_uri === 'string' ? body.redirect_uri : null;
+      requestedResource = body.resource === undefined ? null : typeof body.resource === 'string' ? body.resource : '';
     }
   } catch {
     return tokenError('invalid_request', 'Request body must be valid form data or JSON.');
@@ -65,6 +69,10 @@ export async function POST(req: NextRequest) {
   const client = oauthStore.getClientByClientId(clientId);
   if (!client) return tokenError('invalid_client', 'Client authentication failed.', 401);
 
+  const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
+  const resource = resolveMcpResource(requestedResource, expectedResource);
+  if (!resource) return tokenError('invalid_target', 'The requested resource is not supported by this authorization server.');
+
   if (grantType === 'authorization_code') {
     if (!client.grants.includes('authorization_code') || !code || !redirectUri || !codeVerifier) {
       return tokenError('invalid_request', 'authorization_code grant requires code, redirect_uri, and code_verifier.');
@@ -81,6 +89,8 @@ export async function POST(req: NextRequest) {
       !authCodeObj ||
       authCodeObj.clientId !== clientId ||
       authCodeObj.redirectUri !== redirectUri ||
+      !authCodeObj.resource ||
+      authCodeObj.resource !== resource ||
       !authCodeObj.codeChallenge ||
       authCodeObj.codeChallengeMethod !== 'S256' ||
       !verifyPkceChallenge(codeVerifier, authCodeObj.codeChallenge, 'S256')
@@ -88,7 +98,7 @@ export async function POST(req: NextRequest) {
       return tokenError('invalid_grant', 'Authorization code, redirect URI, client binding, or PKCE verification failed.');
     }
 
-    const tokenRecord = oauthStore.issueStatelessTokenPair(client.clientId, client.name, authCodeObj.scopes);
+    const tokenRecord = oauthStore.issueStatelessTokenPair(client.clientId, client.name, authCodeObj.scopes, authCodeObj.resource);
     return NextResponse.json({
       access_token: tokenRecord.accessToken,
       token_type: 'Bearer',
@@ -106,12 +116,12 @@ export async function POST(req: NextRequest) {
       return tokenError('invalid_client', 'Client authentication failed.', 401);
     }
     const verifiedRefresh = oauthStore.verifyStatelessRefreshToken(refreshToken);
-    if (!verifiedRefresh || verifiedRefresh.clientId !== clientId) {
-      return tokenError('invalid_grant', 'Invalid or expired refresh_token.');
+    if (!verifiedRefresh || verifiedRefresh.clientId !== clientId || !verifiedRefresh.aud || verifiedRefresh.aud !== resource) {
+      return tokenError('invalid_grant', 'Invalid, expired, or resource-mismatched refresh_token.');
     }
 
     oauthStore.revokeStatelessToken(refreshToken);
-    const tokenRecord = oauthStore.issueStatelessTokenPair(client.clientId, client.name, verifiedRefresh.scopes);
+    const tokenRecord = oauthStore.issueStatelessTokenPair(client.clientId, client.name, verifiedRefresh.scopes, verifiedRefresh.aud);
     return NextResponse.json({
       access_token: tokenRecord.accessToken,
       token_type: 'Bearer',
