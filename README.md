@@ -31,4 +31,4 @@ The ChatGPT connector public client is seeded with PKCE and its ChatGPT redirect
 
 - Do not delete the named volume during redeployment.
 - Before upgrading an existing in-memory deployment, export or record any custom OAuth clients and credentials from the currently running administration workspace. The previous in-memory store cannot be read by the new SQLite build after its process exits.
-- The setup page is bilingual. The administration workspace and consent UI are currently English; full Arabic localization for those screens remains a follow-up.
+- The first-run setup and OAuth consent screens support Arabic (RTL) and English (LTR). The consent screen honors the OAuth `ui_locales` parameter and includes a language switch. The administration workspace is currently English; full Arabic localization of the administration dashboard remains a follow-up.
