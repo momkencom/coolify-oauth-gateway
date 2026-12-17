@@ -11,7 +11,6 @@ import {
   SignedTokenPayload,
   signStatelessPayload,
   verifyApprovalKeyHash,
-  verifyPlaintextApprovalKey,
   verifyStatelessPayload,
 } from '@/lib/oauth-crypto';
 
@@ -178,11 +177,6 @@ class OAuthStore {
     };
     writePersistentState(state);
   }
-
-  // --- Environment Variable Helpers ---
-  private getEnvUpstreamConfig(): null { return null; }
-
-  private getEnvApprovalKey(): string | null { return null; }
 
   isApprovalKeyConfigured(): boolean {
     return this.runtimeApprovalKeyHash !== null;
