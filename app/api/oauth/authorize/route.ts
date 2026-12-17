@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const scopesArray = scope.split(/\\s+/).filter(Boolean);
+    const scopesArray = scope.split(/\s+/).filter(Boolean);
     const code = oauthStore.issueStatelessAuthCode({
       clientId,
       redirectUri,
