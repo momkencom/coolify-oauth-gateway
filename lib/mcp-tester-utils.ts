@@ -1,3 +1,19 @@
+export function extractAuthorizationCode(response: unknown): string | null {
+  if (!response || typeof response !== 'object') return null;
+  const payload = response as { code?: unknown; redirectTo?: unknown };
+  if (typeof payload.code === 'string' && payload.code.trim()) {
+    return payload.code.trim();
+  }
+  if (typeof payload.redirectTo === 'string') {
+    try {
+      return new URL(payload.redirectTo, 'https://gateway.invalid').searchParams.get('code');
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export interface McpSchemaProperty {
   type?: string;
   description?: string;
