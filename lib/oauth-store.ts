@@ -48,7 +48,7 @@ const initialClients: OAuthClient[] = [
   {
     id: 'client_chatgpt',
     clientId: 'coolify_gpt_client_849201',
-    clientSecret: 'cs_live_9f8e7d6c5b4a3z2y1w',
+    clientSecret: '',
     name: 'ChatGPT (OpenAI Custom GPT)',
     description: 'Secure connection for OpenAI ChatGPT custom actions to manage Coolify servers and deployments.',
     redirectUris: ['https://chatgpt.com/aip/auth/oauth_callback', 'https://chat.openai.com/aip/auth/oauth_callback'],
@@ -60,7 +60,7 @@ const initialClients: OAuthClient[] = [
   {
     id: 'client_claude',
     clientId: 'coolify_claude_desktop_394821',
-    clientSecret: 'cs_live_3a4b5c6d7e8f9g0h1i',
+    clientSecret: '',
     name: 'Claude Desktop (MCP Client)',
     description: 'Model Context Protocol connector for Claude Desktop app to interact with Coolify infra via local MCP bridge.',
     redirectUris: ['http://localhost:3000/oauth/callback', 'http://127.0.0.1:8080/callback'],
@@ -72,7 +72,7 @@ const initialClients: OAuthClient[] = [
   {
     id: 'client_cursor',
     clientId: 'coolify_cursor_ide_102938',
-    clientSecret: 'cs_live_1z2y3x4w5v6u7t8s9r',
+    clientSecret: '',
     name: 'Cursor AI IDE & Agent',
     description: 'AI code editor extension for provisioning preview environments and managing Coolify deployments directly.',
     redirectUris: ['vscode://coolify.cursor-extension/auth', 'https://cursor.com/auth/callback'],
@@ -146,7 +146,13 @@ class OAuthStore {
   constructor() {
     const saved = readPersistentState<PersistentOAuthState>();
     if (saved) {
-      this.clients = saved.clients ?? this.clients;
+      this.clients = (saved.clients ?? this.clients).map((client) => {
+        // Remove legacy demo credentials that were committed in source code.
+        if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(client.clientId)) {
+          return { ...client, clientSecret: '' };
+        }
+        return client;
+      });
       this.tokens = saved.tokens ?? [];
       this.consumedAuthCodeJtis = new Set(saved.consumedAuthCodeJtis ?? []);
       this.revokedTokenJtis = new Set(saved.revokedTokenJtis ?? []);
