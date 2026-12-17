@@ -230,10 +230,10 @@ class OAuthStore {
     targetUrl: string;
     apiToken: string;
     updatedAt: string;
-    source: 'env' | 'runtime';
+    source: 'database';
   } | null {
     if (this.runtimeUpstreamConfig) {
-      return { ...this.runtimeUpstreamConfig, source: 'runtime' };
+      return { ...this.runtimeUpstreamConfig, source: 'database' };
     }
     return null;
   }
