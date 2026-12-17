@@ -185,12 +185,7 @@ export default function OAuthClientsWorkspace({
       ? window.location.origin
       : 'https://your-gateway-host';
 
-  const envSnippetText = [
-    `COOLIFY_UPSTREAM_TYPE="${envDraft?.targetType ?? gatewayConfig.targetType ?? 'coolify_api'}"`,
-    `COOLIFY_URL="${envDraft?.targetUrl ?? gatewayConfig.targetUrl ?? 'https://app.coolify.io/api/v1'}"`,
-    `COOLIFY_API_TOKEN="${envDraft?.apiToken ?? (gatewayConfig.source === 'env' ? '<configured-in-env>' : '<your-coolify-api-token>')}"`,
-    `OAUTH_APPROVAL_KEY="${envDraft?.approvalKey ?? '<8-digit-approval-key>'}"`,
-  ].join('\n');
+  const envSnippetText = 'SQLITE_PATH=/data/oauth.sqlite\nDocker volume: coolify-oauth2-data:/data\nEncryption: AES-256-GCM';
 
   const discoveryUrl = `${origin}/.well-known/oauth-authorization-server`;
 
@@ -286,7 +281,7 @@ export default function OAuthClientsWorkspace({
                     </span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span className="text-slate-500">
-                      {gatewayConfig.source === 'env' ? 'Source: .env' : 'Stateless Proxy'}
+                      {gatewayConfig.source === 'database' ? 'Storage: Encrypted SQLite' : 'Storage: Not configured'}
                     </span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span className="font-mono text-slate-500">
@@ -305,7 +300,7 @@ export default function OAuthClientsWorkspace({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <FileCode2 className="w-3.5 h-3.5" />
-                    {showEnvPanel ? 'Hide .env Config' : 'View .env Config'}
+                    {showEnvPanel ? 'Hide storage details' : 'View storage details'}
                   </button>
 
                   {gatewayConfig.source !== 'env' && (
@@ -367,12 +362,12 @@ export default function OAuthClientsWorkspace({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <h2 className="text-xs font-semibold text-slate-900">
-                        Stateless .env Configuration (No Database Required)
+                        Encrypted SQLite Storage
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {gatewayConfig.source === 'env'
-                          ? 'Upstream URL, API token, and 8-digit approval key are locked to environment variables.'
-                          : 'Copy these variables into .env or docker-compose.yml so tokens survive container restarts.'}
+                          ? 'Upstream URL, API token, and approval key are encrypted and stored in the persistent SQLite database.'
+                          : 'The Docker volume preserves the encrypted database and its key across container restarts.'}
                       </p>
                     </div>
                     <button
@@ -385,7 +380,7 @@ export default function OAuthClientsWorkspace({
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      {copiedKey === 'env_snippet' ? 'Copied .env' : 'Copy .env'}
+                      {copiedKey === 'env_snippet' ? 'Copied storage info' : 'Copy storage info'}
                     </button>
                   </div>
 
