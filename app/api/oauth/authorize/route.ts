@@ -3,6 +3,21 @@ import { oauthStore } from '@/lib/oauth-store';
 import { isValidRedirectUri } from '@/lib/client-utils';
 import { extractBearerToken } from '@/lib/gateway-utils';
 
+function getPublicOrigin(req: NextRequest): string {
+  const configuredUrl = process.env.APP_URL?.trim();
+  if (configuredUrl) {
+    try {
+      const parsed = new URL(configuredUrl);
+      if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to the request origin when APP_URL is malformed.
+    }
+  }
+  return req.nextUrl.origin;
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const clientId = searchParams.get('client_id');
@@ -34,8 +49,8 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Redirect user to the interactive 8-digit Approval Key Consent Page
-  const consentUrl = new URL('/oauth/authorize', req.nextUrl.origin);
+  // Use the configured public URL, not the internal host/port supplied by the reverse proxy.
+  const consentUrl = new URL('/oauth/authorize', getPublicOrigin(req));
   searchParams.forEach((value, key) => {
     consentUrl.searchParams.set(key, value);
   });
