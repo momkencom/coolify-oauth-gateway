@@ -21,18 +21,11 @@ import {
   formatClientDate,
   maskSecret,
 } from '@/lib/client-utils';
-import { UpstreamConfigPublic, UpstreamTargetType } from '@/lib/gateway-utils';
+import { UpstreamConfigPublic } from '@/lib/gateway-utils';
 import RegisterClientModal, { ClientWithTokenCount } from './RegisterClientModal';
 import ClientDetailDrawer from './ClientDetailDrawer';
 import UpstreamSetupGate from './UpstreamSetupGate';
 import UnlockGatewayCard from './UnlockGatewayCard';
-
-interface EnvDraft {
-  targetType: UpstreamTargetType;
-  targetUrl: string;
-  apiToken: string;
-  approvalKey?: string;
-}
 
 interface OAuthClientsWorkspaceProps {
   initialGatewayConfig: UpstreamConfigPublic;
@@ -43,7 +36,6 @@ export default function OAuthClientsWorkspace({
 }: OAuthClientsWorkspaceProps) {
   const [gatewayConfig, setGatewayConfig] = useState<UpstreamConfigPublic>(initialGatewayConfig);
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [envDraft, setEnvDraft] = useState<EnvDraft | null>(null);
   const [showEnvPanel, setShowEnvPanel] = useState(false);
 
   const [isEditingUpstream, setIsEditingUpstream] = useState(false);
@@ -130,7 +122,6 @@ export default function OAuthClientsWorkspace({
 
   const handleLockGateway = () => {
     setAdminToken(null);
-    setEnvDraft(null);
     setShowEnvPanel(false);
     setClients([]);
     setSelectedClient(null);
@@ -231,14 +222,11 @@ export default function OAuthClientsWorkspace({
             initialTargetUrl={gatewayConfig.targetUrl ?? ''}
             requireApprovalKeySetup={!gatewayConfig.approvalKeyConfigured}
             adminToken={adminToken}
-            onConfigured={(config, sessionToken, draft) => {
+            onConfigured={(config, sessionToken) => {
               const activeToken = sessionToken ?? adminToken;
               setGatewayConfig(config);
               if (sessionToken) {
                 setAdminToken(sessionToken);
-              }
-              if (draft) {
-                setEnvDraft(draft);
               }
               setIsEditingUpstream(false);
               if (activeToken) {
@@ -365,9 +353,7 @@ export default function OAuthClientsWorkspace({
                         Encrypted SQLite Storage
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {gatewayConfig.source === 'env'
-                          ? 'Upstream URL, API token, and approval key are encrypted and stored in the persistent SQLite database.'
-                          : 'The Docker volume preserves the encrypted database and its key across container restarts.'}
+                        {'Upstream URL, API token, approval key, OAuth clients, tokens, and signing secret are encrypted and stored in the persistent SQLite database. The Docker volume preserves the database and its encryption key across container restarts.'}
                       </p>
                     </div>
                     <button
