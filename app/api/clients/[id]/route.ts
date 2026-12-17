@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { validateClientInput } from '@/lib/client-utils';
+import { extractBearerToken } from '@/lib/gateway-utils';
 
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const adminToken = extractBearerToken(req.headers.get('authorization'));
+  if (!oauthStore.verifyAdminSessionToken(adminToken)) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
   const { id } = await context.params;
   const existing = oauthStore.getClientById(id);
   if (!existing) {
@@ -65,9 +71,14 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const adminToken = extractBearerToken(req.headers.get('authorization'));
+  if (!oauthStore.verifyAdminSessionToken(adminToken)) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
   const { id } = await context.params;
   const deleted = oauthStore.deleteClient(id);
   if (!deleted) {

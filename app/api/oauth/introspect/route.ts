@@ -10,24 +10,26 @@ export async function POST(req: NextRequest) {
   } else {
     try {
       const body = await req.json();
-      token = body.token;
-    } catch (e) {}
+      token = body.token ?? null;
+    } catch {
+      // handled below
+    }
   }
 
   if (!token) {
     return NextResponse.json({ active: false }, { status: 400 });
   }
 
-  const tokenRecord = oauthStore.getTokenByAccessToken(token);
-  if (!tokenRecord) {
+  const verified = oauthStore.verifyStatelessAccessToken(token);
+  if (!verified) {
     return NextResponse.json({ active: false });
   }
 
   return NextResponse.json({
     active: true,
-    client_id: tokenRecord.clientId,
-    scope: tokenRecord.scopes.join(' '),
-    exp: Math.floor(new Date(tokenRecord.expiresAt).getTime() / 1000),
-    iat: Math.floor(new Date(tokenRecord.createdAt).getTime() / 1000),
+    client_id: verified.clientId,
+    scope: verified.scopes.join(' '),
+    exp: Math.floor(verified.exp / 1000),
+    iat: Math.floor(verified.iat / 1000),
   });
 }

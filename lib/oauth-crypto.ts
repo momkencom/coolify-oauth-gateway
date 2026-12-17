@@ -1,0 +1,151 @@
+import crypto from 'crypto';
+
+export interface SignedCodePayload {
+  typ: 'auth_code';
+  jti: string;
+  clientId: string;
+  redirectUri: string;
+  scopes: string[];
+  codeChallenge?: string;
+  codeChallengeMethod?: string;
+  exp: number;
+}
+
+export interface SignedTokenPayload {
+  typ: 'access' | 'refresh';
+  jti: string;
+  clientId: string;
+  clientName: string;
+  scopes: string[];
+  iat: number;
+  exp: number;
+}
+
+export interface SignedAdminPayload {
+  typ: 'admin';
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+type AnySignedPayload = SignedCodePayload | SignedTokenPayload | SignedAdminPayload;
+
+const globalCryptoState = globalThis as unknown as {
+  __coolifyOAuthSigningKey?: Buffer;
+};
+
+function getSigningKey(): Buffer {
+  const envSecret = process.env.OAUTH_SIGNING_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return crypto.createHash('sha256').update(envSecret).digest();
+  }
+  const envApprovalKey = process.env.OAUTH_APPROVAL_KEY?.trim();
+  if (envApprovalKey && /^\d{8}$/.test(envApprovalKey)) {
+    return crypto
+      .createHmac('sha256', 'coolify-stateless-oauth2-gateway-v1')
+      .update(envApprovalKey)
+      .digest();
+  }
+  if (!globalCryptoState.__coolifyOAuthSigningKey) {
+    globalCryptoState.__coolifyOAuthSigningKey = crypto.randomBytes(32);
+  }
+  return globalCryptoState.__coolifyOAuthSigningKey;
+}
+
+function toBase64Url(input: Buffer | string): string {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
+  return buf.toString('base64url');
+}
+
+export function signStatelessPayload<T extends AnySignedPayload>(payload: T): string {
+  const encoded = toBase64Url(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', getSigningKey())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyStatelessPayload<T extends AnySignedPayload>(
+  token: string,
+  expectedType: T['typ']
+): T | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningKey())
+    .update(encoded)
+    .digest('base64url');
+
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as T;
+    if (parsed.typ !== expectedType) return null;
+    if (typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function isValidEightDigitKey(key: string): boolean {
+  return /^\d{8}$/.test(key.trim());
+}
+
+export function hashApprovalKey(key: string, saltHex?: string): { salt: string; hash: string } {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(key.trim(), salt, 64).toString('hex');
+  return { salt, hash: derived };
+}
+
+export function verifyApprovalKeyHash(
+  candidate: string,
+  stored: { salt: string; hash: string }
+): boolean {
+  if (!isValidEightDigitKey(candidate)) return false;
+  const derived = crypto.scryptSync(candidate.trim(), stored.salt, 64);
+  const expected = Buffer.from(stored.hash, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function verifyPlaintextApprovalKey(candidate: string, expectedKey: string): boolean {
+  if (!isValidEightDigitKey(candidate) || !isValidEightDigitKey(expectedKey)) {
+    return false;
+  }
+  const a = crypto.createHash('sha256').update(candidate.trim()).digest();
+  const b = crypto.createHash('sha256').update(expectedKey.trim()).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function verifyPkceChallenge(
+  codeVerifier: string,
+  codeChallenge: string,
+  method: string = 'S256'
+): boolean {
+  if (!codeVerifier || !codeChallenge) return false;
+  if (method === 'S256') {
+    const computed = crypto
+      .createHash('sha256')
+      .update(codeVerifier)
+      .digest('base64url');
+    const a = Buffer.from(computed, 'utf8');
+    const b = Buffer.from(codeChallenge, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  if (method === 'plain') {
+    const a = Buffer.from(codeVerifier, 'utf8');
+    const b = Buffer.from(codeChallenge, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  return false;
+}

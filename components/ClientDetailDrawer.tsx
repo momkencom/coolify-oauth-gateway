@@ -23,6 +23,7 @@ import { ClientWithTokenCount } from './RegisterClientModal';
 
 interface ClientDetailDrawerProps {
   client: ClientWithTokenCount | null;
+  adminToken: string;
   onClose: () => void;
   onUpdated: (client: ClientWithTokenCount) => void;
   onDeleted: (clientId: string) => void;
@@ -30,6 +31,7 @@ interface ClientDetailDrawerProps {
 
 export default function ClientDetailDrawer({
   client,
+  adminToken,
   onClose,
   onUpdated,
   onDeleted,
@@ -98,7 +100,10 @@ export default function ClientDetailDrawer({
     try {
       const res = await fetch(`/api/clients/${client.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
         body: JSON.stringify({
           name,
           description,
@@ -124,7 +129,10 @@ export default function ClientDetailDrawer({
     try {
       const res = await fetch(`/api/clients/${client.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
         body: JSON.stringify({ action: 'rotate_secret' }),
       });
       const data = await res.json();
@@ -143,6 +151,9 @@ export default function ClientDetailDrawer({
     try {
       const res = await fetch(`/api/clients/${client.id}`, {
         method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+        },
       });
       if (res.ok) {
         onDeleted(client.id);
@@ -175,7 +186,10 @@ export default function ClientDetailDrawer({
       // 2. Obtain Gateway OAuth2 authorization code & exchange for Bearer token
       const authRes = await fetch('/api/oauth/authorize', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
         body: JSON.stringify({
           clientId: client.clientId,
           redirectUri: client.redirectUris[0],
@@ -258,7 +272,9 @@ export default function ClientDetailDrawer({
       mcpServers: {
         coolify: {
           url: `${origin}/api/mcp`,
+          gatewayBaseUrl: `${origin}/api/gateway/{path}`,
           oauth2: {
+            discoveryUrl: `${origin}/.well-known/oauth-authorization-server`,
             clientId: client.clientId,
             authorizationUrl: `${origin}/api/oauth/authorize`,
             tokenUrl: `${origin}/api/oauth/token`,

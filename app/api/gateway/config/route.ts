@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
-import { UpstreamTargetType, validateUpstreamConfig } from '@/lib/gateway-utils';
+import { extractBearerToken, UpstreamTargetType, validateUpstreamConfig } from '@/lib/gateway-utils';
 
 export async function GET() {
   return NextResponse.json({ config: oauthStore.getUpstreamConfigPublic() });
 }
 
 export async function POST(req: NextRequest) {
+  const adminToken = extractBearerToken(req.headers.get('authorization'));
+  if (!oauthStore.verifyAdminSessionToken(adminToken)) {
+    return NextResponse.json(
+      { error: 'unauthorized', error_description: 'Unlock gateway with your 8-digit approval key first.' },
+      { status: 401 }
+    );
+  }
+
   try {
     const body = await req.json();
     const targetType = body.targetType as UpstreamTargetType;
@@ -38,7 +46,15 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: NextRequest) {
+  const adminToken = extractBearerToken(req.headers.get('authorization'));
+  if (!oauthStore.verifyAdminSessionToken(adminToken)) {
+    return NextResponse.json(
+      { error: 'unauthorized', error_description: 'Unlock gateway with your 8-digit approval key first.' },
+      { status: 401 }
+    );
+  }
+
   const config = oauthStore.clearUpstreamConfig();
   return NextResponse.json({ config }, { status: 200 });
 }

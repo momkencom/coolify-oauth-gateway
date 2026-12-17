@@ -11,6 +11,7 @@ export interface ClientWithTokenCount extends OAuthClient {
 
 interface RegisterClientModalProps {
   isOpen: boolean;
+  adminToken: string;
   onClose: () => void;
   onCreated: (client: ClientWithTokenCount) => void;
 }
@@ -44,6 +45,7 @@ const CLIENT_PRESETS = [
 
 export default function RegisterClientModal({
   isOpen,
+  adminToken,
   onClose,
   onCreated,
 }: RegisterClientModalProps) {
@@ -114,7 +116,10 @@ export default function RegisterClientModal({
     try {
       const res = await fetch('/api/clients', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
         body: JSON.stringify({
           name,
           description,

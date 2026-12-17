@@ -35,7 +35,7 @@ async function handleProxy(
     );
   }
 
-  const tokenRecord = oauthStore.getTokenByAccessToken(accessToken);
+  const tokenRecord = oauthStore.verifyStatelessAccessToken(accessToken);
   if (!tokenRecord) {
     return NextResponse.json(
       {

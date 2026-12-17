@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const tokenRecord = oauthStore.getTokenByAccessToken(accessToken);
+  const tokenRecord = oauthStore.verifyStatelessAccessToken(accessToken);
   if (!tokenRecord) {
     return NextResponse.json(
       {

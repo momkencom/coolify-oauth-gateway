@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { validateClientInput } from '@/lib/client-utils';
+import { extractBearerToken } from '@/lib/gateway-utils';
 import { OAuthClient } from '@/types/coolify';
 
 function randomHex(byteLength: number): string {
@@ -9,7 +10,12 @@ function randomHex(byteLength: number): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const adminToken = extractBearerToken(req.headers.get('authorization'));
+  if (!oauthStore.verifyAdminSessionToken(adminToken)) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
   const clients = oauthStore.getClients().map((c) => ({
     ...c,
     activeTokenCount: oauthStore.getActiveTokensCountForClient(c.clientId),
@@ -18,6 +24,11 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const adminToken = extractBearerToken(req.headers.get('authorization'));
+  if (!oauthStore.verifyAdminSessionToken(adminToken)) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
   try {
     const body = await req.json();
     const name = typeof body.name === 'string' ? body.name : '';

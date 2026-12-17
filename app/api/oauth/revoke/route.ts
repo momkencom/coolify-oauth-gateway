@@ -10,18 +10,16 @@ export async function POST(req: NextRequest) {
   } else {
     try {
       const body = await req.json();
-      token = body.token;
-    } catch (e) {}
+      token = body.token ?? null;
+    } catch {
+      // handled below
+    }
   }
 
   if (!token) {
     return NextResponse.json({ error: 'invalid_request' }, { status: 400 });
   }
 
-  const tokenRecord = oauthStore.getTokenByAccessToken(token);
-  if (tokenRecord) {
-    oauthStore.revokeToken(tokenRecord.id);
-  }
-
+  oauthStore.revokeStatelessToken(token);
   return NextResponse.json({ success: true });
 }
