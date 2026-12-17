@@ -18,15 +18,15 @@ function OAuthConsentForm() {
   const rtl = locale === 'ar';
   const copy = {
     en: {
-      page: 'OAuth2 Authorization', title: '{copy.title}',
-      description: '{copy.description}',
-      missing: '{copy.missing}',
-      approved: '{copy.approved}',
+      page: 'OAuth2 Authorization', title: 'Approve AI Client Connection',
+      description: 'Enter your 8-digit approval access key to authorize this OAuth2 client to access your Coolify gateway.',
+      missing: 'Missing required OAuth2 query parameters (client_id and redirect_uri).',
+      approved: 'Authorization approved. Redirecting back to client...',
       client: 'Client ID', callback: 'Callback URI', scopes: 'Requested Scopes',
-      key: '{copy.key}', deny: 'Deny', approve: 'Approve & Issue Code',
+      key: '8-Digit Approval Access Key', deny: 'Deny', approve: 'Approve & Issue Code',
       approving: 'Approving...', invalid: 'Enter the 8-digit numeric approval access key.',
       badKey: 'Invalid 8-digit approval access key.', network: 'Network error while authorizing client.',
-      loading: '{copy.loading}', show: 'العربية',
+      loading: 'Loading authorization request...', show: 'العربية',
     },
     ar: {
       page: 'تفويض OAuth2', title: 'الموافقة على اتصال التطبيق الذكي',
@@ -113,24 +113,20 @@ function OAuthConsentForm() {
               <Shield className="w-4 h-4" />
               <span>Coolify OAuth2-Only Gateway</span>
             </div>
-            <h1 className="text-xl font-bold text-slate-900">
-              Approve AI Client Connection
-            </h1>
-            <p className="text-sm text-slate-600">
-              Enter your 8-digit approval access key to authorize this OAuth2 client to access your Coolify gateway.
-            </p>
+            <h1 className="text-xl font-bold text-slate-900">{copy.title}</h1>
+            <p className="text-sm text-slate-600">{copy.description}</p>
           </div>
 
           {isMissingParams ? (
             <div className="p-4 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>Missing required OAuth2 query parameters (client_id and redirect_uri).</span>
+              <span>{copy.missing}</span>
             </div>
           ) : approvedRedirect ? (
             <div className="p-4 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 space-y-2">
               <div className="flex items-center gap-2 font-semibold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Authorization approved. Redirecting back to client...</span>
+                <span>{copy.approved}</span>
               </div>
               <div className="font-mono break-all text-emerald-700">{approvedRedirect}</div>
             </div>
@@ -169,7 +165,7 @@ function OAuthConsentForm() {
 
                 <div>
                   <label htmlFor="consent-approval-key" className="block text-sm font-medium text-slate-800 mb-1.5">
-                    8-Digit Approval Access Key
+                    {copy.key}
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -191,7 +187,7 @@ function OAuthConsentForm() {
                     href="/"
                     className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium transition-colors"
                   >
-                    Deny
+                    {copy.deny}
                   </Link>
                   <button
                     type="submit"
@@ -213,7 +209,7 @@ function OAuthConsentForm() {
 
 export default function OAuthAuthorizePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">Loading authorization request...</div>}>
+    <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">{copy.loading}</div>}>
       <OAuthConsentForm />
     </Suspense>
   );
