@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import Link from 'next/link';
 import {
   Plus,
@@ -36,7 +36,29 @@ export default function OAuthClientsWorkspace({
   initialGatewayConfig,
 }: OAuthClientsWorkspaceProps) {
   const [gatewayConfig, setGatewayConfig] = useState<UpstreamConfigPublic>(initialGatewayConfig);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminToken, setAdminTokenState] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return sessionStorage.getItem('coolify_admin_token') || null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
+
+  const setAdminToken = useCallback((token: string | null) => {
+    setAdminTokenState(token);
+    if (typeof window !== 'undefined') {
+      try {
+        if (token) sessionStorage.setItem('coolify_admin_token', token);
+        else sessionStorage.removeItem('coolify_admin_token');
+      } catch {
+        // ignore sessionStorage errors
+      }
+    }
+  }, []);
+
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'clients' | 'mcp_tester'>('clients');
   const [showEnvPanel, setShowEnvPanel] = useState(false);
 
@@ -84,7 +106,32 @@ export default function OAuthClientsWorkspace({
     } finally {
       setLoading(false);
     }
-  }, [adminToken]);
+  }, [adminToken, setAdminToken]);
+
+  useEffect(() => {
+    let ignore = false;
+    if (adminToken) {
+      fetch('/api/clients', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+        .then((res) => {
+          if (res.status === 401) {
+            setAdminToken(null);
+            return null;
+          }
+          return res.json();
+        })
+        .then((data) => {
+          if (!ignore && data?.clients) {
+            setClients(data.clients);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      ignore = true;
+    };
+  }, [adminToken, setAdminToken]);
 
   const handleCopy = (value: string, key: string) => {
     navigator.clipboard.writeText(value);

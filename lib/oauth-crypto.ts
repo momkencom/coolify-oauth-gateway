@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { readPersistentState } from './sqlite-state';
 
 export interface SignedCodePayload {
   typ: 'auth_code';
@@ -39,7 +40,17 @@ function getSigningKey(): Buffer {
   if (envSecret && envSecret.length >= 16) {
     return crypto.createHash('sha256').update(envSecret).digest();
   }
-  const envApprovalKey = process.env.OAUTH_APPROVAL_KEY?.trim();
+  try {
+    const saved = readPersistentState<{ signingSecret?: string }>();
+    if (saved?.signingSecret && saved.signingSecret.length >= 16) {
+      process.env.OAUTH_SIGNING_SECRET = saved.signingSecret;
+      return crypto.createHash('sha256').update(saved.signingSecret).digest();
+    }
+  } catch {
+    // fallback
+  }
+  const envApprovalKey =
+    process.env.OAUTH_APPROVAL_KEY?.trim() || process.env.APPROVAL_ACCESS_KEY?.trim();
   if (envApprovalKey && /^\d{8}$/.test(envApprovalKey)) {
     return crypto
       .createHmac('sha256', 'coolify-stateless-oauth2-gateway-v1')
