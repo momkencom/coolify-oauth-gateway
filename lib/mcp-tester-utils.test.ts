@@ -7,6 +7,7 @@ import {
   buildDefaultToolArgs,
   coerceToolArgs,
   generatePkcePair,
+  extractAuthorizationCode,
 } from './mcp-tester-utils.ts';
 
 test('buildJsonRpcRequest and buildJsonRpcNotification build valid JSON-RPC 2.0 envelopes', () => {
@@ -77,4 +78,14 @@ test('buildDefaultToolArgs and coerceToolArgs handle required and optional schem
     force_rebuild: true,
     limit: 10,
   });
+});
+
+test('extractAuthorizationCode supports direct code and redirectTo response formats', () => {
+  assert.equal(extractAuthorizationCode({ code: 'ac_direct' }), 'ac_direct');
+  assert.equal(
+    extractAuthorizationCode({ redirectTo: 'https://client.example/callback?state=s1&code=ac_redirect' }),
+    'ac_redirect'
+  );
+  assert.equal(extractAuthorizationCode({ redirectTo: '/callback?error=access_denied' }), null);
+  assert.equal(extractAuthorizationCode({}), null);
 });
