@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
   }
 
   const requestedScopes = typeof body.scope === 'string'
-    ? [...new Set(body.scope.split(/\\s+/).filter(Boolean))]
+    ? [...new Set(body.scope.split(/\s+/).filter(Boolean))]
     : ['coolify:read', 'mcp:execute'];
   if (!requestedScopes.length || requestedScopes.some((scope) => !allowedScopes.has(scope))) {
     return NextResponse.json({ error: 'invalid_scope', error_description: 'One or more requested scopes are not supported.' }, { status: 400 });
