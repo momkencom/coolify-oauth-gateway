@@ -24,6 +24,7 @@ import {
   KeyRound,
   Languages,
   Shield,
+  Bot,
 } from 'lucide-react';
 import { UpstreamConfigPublic } from '@/lib/gateway-utils';
 import { ClientWithTokenCount } from './RegisterClientModal';
@@ -103,6 +104,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/clients', labelKey: 'navClients', shortLabelKey: 'navShortClients', icon: ShieldCheck },
   { href: '/audit', labelKey: 'navAudit', shortLabelKey: 'navShortAudit', icon: Activity },
   { href: '/simulator', labelKey: 'navSimulator', shortLabelKey: 'navShortSimulator', icon: ArrowRightLeft },
+  { href: '/chatgpt', labelKey: 'navChatGpt', shortLabelKey: 'navShortChatGpt', icon: Bot },
   { href: '/mcp-tester', labelKey: 'navMcpTester', icon: Terminal },
   { href: '/settings', labelKey: 'navSettings', shortLabelKey: 'navShortSettings', icon: Settings },
 ];
