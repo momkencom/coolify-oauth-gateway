@@ -11,7 +11,7 @@ export const AVAILABLE_SCOPES = [
 ] as const;
 
 /** Upgrade only the pre-registered ChatGPT connector to support durable OAuth sessions. */
-export function migrateChatGptConnectorClient<T extends OAuthClient>(client: T): T {
+export function migrateChatGptConnectorClient(client: OAuthClient): OAuthClient {
   if (client.clientId !== 'coolify_ai_9e18a52e8478') return client;
 
   const grants = Array.isArray(client.grants) ? client.grants : [];
