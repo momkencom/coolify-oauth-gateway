@@ -1,4 +1,4 @@
-import { getCanonicalMcpResource } from '@/lib/oauth-crypto';
+import { getCanonicalMcpResource } from './oauth-crypto';
 
 export interface ProtectedResourceMetadata {
   resource: string;
