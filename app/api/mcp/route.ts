@@ -4,7 +4,9 @@ import { parseMcpResponseBody } from '@/lib/mcp-server';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import { getCanonicalMcpResource, hasMcpAudience } from '@/lib/oauth-crypto';
 
-function unauthorizedMcpResponse(message: string) {
+function unauthorizedMcpResponse(req: NextRequest, message: string) {
+  const resource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
+  const metadataUrl = new URL('/.well-known/oauth-protected-resource/mcp', new URL(resource).origin);
   return NextResponse.json(
     {
       jsonrpc: '2.0',
@@ -17,7 +19,7 @@ function unauthorizedMcpResponse(message: string) {
     {
       status: 401,
       headers: {
-        'WWW-Authenticate': 'Bearer realm="Coolify OAuth2 Gateway", error="invalid_token"',
+        'WWW-Authenticate': `Bearer realm="Coolify OAuth2 Gateway", resource_metadata="${metadataUrl.toString()}", error="invalid_token"`,
       },
     }
   );
@@ -41,21 +43,19 @@ export async function POST(req: NextRequest) {
 
   const accessToken = extractBearerToken(req.headers.get('authorization'));
   if (!accessToken) {
-    return unauthorizedMcpResponse(
-      'OAuth2 Bearer token required. This gateway only permits OAuth2-authenticated clients.'
+    return unauthorizedMcpResponse(req, 'OAuth2 Bearer token required. This gateway only permits OAuth2-authenticated clients.'
     );
   }
 
   const tokenRecord = oauthStore.verifyStatelessAccessToken(accessToken);
   if (!tokenRecord) {
-    return unauthorizedMcpResponse(
-      'Unauthorized: Invalid, expired, or non-OAuth2 token. Obtain an access token via /api/oauth/authorize and /api/oauth/token.'
+    return unauthorizedMcpResponse(req, 'Unauthorized: Invalid, expired, or non-OAuth2 token. Obtain an access token via /api/oauth/authorize and /api/oauth/token.'
     );
   }
 
   const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
   if (!hasMcpAudience(tokenRecord.aud, expectedResource)) {
-    return unauthorizedMcpResponse('Access token audience does not match this MCP resource server.');
+    return unauthorizedMcpResponse(req, 'Access token audience does not match this MCP resource server.');
   }
 
   if (!tokenRecord.scopes.includes('mcp:execute') && !tokenRecord.scopes.includes('coolify:read')) {
@@ -176,11 +176,11 @@ export async function DELETE(req: NextRequest) {
 
   const accessToken = extractBearerToken(req.headers.get('authorization'));
   const tokenRecord = accessToken ? oauthStore.verifyStatelessAccessToken(accessToken) : null;
-  if (!tokenRecord) return unauthorizedMcpResponse('OAuth2 Bearer token required.');
+  if (!tokenRecord) return unauthorizedMcpResponse(req, 'OAuth2 Bearer token required.');
 
   const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
   if (!hasMcpAudience(tokenRecord.aud, expectedResource)) {
-    return unauthorizedMcpResponse('Access token audience does not match this MCP resource server.');
+    return unauthorizedMcpResponse(req, 'Access token audience does not match this MCP resource server.');
   }
 
   const endpoints = resolveUpstreamEndpoints(upstream.targetUrl, upstream.targetType);

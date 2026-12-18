@@ -160,32 +160,22 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 export async function generatePkcePair(): Promise<{
   codeVerifier: string;
   codeChallenge: string;
-  codeChallengeMethod: 'S256' | 'plain';
+  codeChallengeMethod: 'S256';
 }> {
+  const webCrypto = globalThis.crypto;
+  if (!webCrypto?.getRandomValues || !webCrypto.subtle?.digest) {
+    throw new Error('Secure PKCE requires Web Crypto (crypto.getRandomValues and crypto.subtle.digest). Use a secure browser context and retry.');
+  }
+
   const randomBytes = new Uint8Array(32);
-  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
-    globalThis.crypto.getRandomValues(randomBytes);
-  } else {
-    for (let i = 0; i < randomBytes.length; i += 1) {
-      randomBytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-
+  webCrypto.getRandomValues(randomBytes);
   const codeVerifier = bytesToBase64Url(randomBytes);
-
-  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
-    const encoded = new TextEncoder().encode(codeVerifier);
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
-    return {
-      codeVerifier,
-      codeChallenge: bytesToBase64Url(new Uint8Array(digest)),
-      codeChallengeMethod: 'S256',
-    };
-  }
+  const encoded = new TextEncoder().encode(codeVerifier);
+  const digest = await webCrypto.subtle.digest('SHA-256', encoded);
 
   return {
     codeVerifier,
-    codeChallenge: codeVerifier,
-    codeChallengeMethod: 'plain',
+    codeChallenge: bytesToBase64Url(new Uint8Array(digest)),
+    codeChallengeMethod: 'S256',
   };
 }

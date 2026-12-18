@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   buildJsonRpcRequest,
   buildJsonRpcNotification,
@@ -26,11 +27,15 @@ test('buildJsonRpcRequest and buildJsonRpcNotification build valid JSON-RPC 2.0 
   });
 });
 
-test('generatePkcePair produces valid S256 verifier and challenge', async () => {
+test('generatePkcePair produces an RFC 7636 S256 verifier and matching challenge', async () => {
   const pkce = await generatePkcePair();
-  assert.ok(pkce.codeVerifier.length >= 43);
-  assert.ok(pkce.codeChallenge.length > 0);
+  assert.match(pkce.codeVerifier, /^[A-Za-z0-9_-]{43,128}$/);
+  assert.match(pkce.codeChallenge, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(pkce.codeChallengeMethod, 'S256');
+  assert.equal(
+    pkce.codeChallenge,
+    crypto.createHash('sha256').update(pkce.codeVerifier).digest('base64url')
+  );
 });
 
 test('parseJsonParams validates JSON objects and rejects arrays or syntax errors', () => {
