@@ -138,7 +138,7 @@ const initialApplications: CoolifyApplication[] = [
 
 const initialAuditLogs: AuditLog[] = [];
 
-class OAuthStore {
+export class OAuthStore {
   private clients: OAuthClient[] = [...initialClients];
   private tokens: OAuthToken[] = [];
   private consumedAuthCodeJtis = new Set<string>();
@@ -207,6 +207,29 @@ class OAuthStore {
     if (!this.signingSecret) this.signingSecret = crypto.randomBytes(32).toString('hex');
     process.env.OAUTH_SIGNING_SECRET = this.signingSecret;
     this.persist();
+  }
+
+  /**
+   * Refresh the client registry from durable storage before OAuth lookups.
+   * Next.js may execute route handlers in separate module runtimes; a process-local
+   * singleton alone is therefore not a sufficient source of truth for DCR clients.
+   */
+  private refreshClientsFromPersistence(): void {
+    const saved = readPersistentState<PersistentOAuthState>();
+    if (!saved || !Array.isArray(saved.clients)) return;
+
+    this.clients = saved.clients.map((client) => {
+      const normalized: OAuthClient = {
+        ...client,
+        status: normalizeClientStatus(client.status),
+        readOnlyMode: Boolean(client.readOnlyMode),
+        allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
+      };
+      if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(normalized.clientId)) {
+        return { ...normalized, clientSecret: '' };
+      }
+      return migrateChatGptConnectorClient(normalized);
+    });
   }
 
   private persist(): void {
@@ -488,6 +511,7 @@ class OAuthStore {
 
   // --- Clients ---
   getClients() {
+    this.refreshClientsFromPersistence();
     return this.clients.map((c) => ({
       ...c,
       status: normalizeClientStatus(c.status),
@@ -496,6 +520,7 @@ class OAuthStore {
     }));
   }
   getClientById(id: string) {
+    this.refreshClientsFromPersistence();
     const found = this.clients.find(c => c.id === id);
     if (!found) return undefined;
     return {
@@ -506,6 +531,7 @@ class OAuthStore {
     };
   }
   getClientByClientId(clientId: string) {
+    this.refreshClientsFromPersistence();
     const found = this.clients.find(c => c.clientId === clientId);
     if (!found) return undefined;
     return {
