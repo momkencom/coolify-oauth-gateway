@@ -88,7 +88,6 @@ export async function POST(req: NextRequest) {
   };
 
   oauthStore.addClient(client);
-  const origin = process.env.APP_URL?.trim() ? new URL(process.env.APP_URL).origin : req.nextUrl.origin;
   return NextResponse.json({
     client_id: client.clientId,
     client_id_issued_at: Math.floor(Date.now() / 1000),
@@ -98,8 +97,6 @@ export async function POST(req: NextRequest) {
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
     scope: client.scopes.join(' '),
-    authorization_endpoint: origin + '/oauth/authorize',
-    token_endpoint: origin + '/api/oauth/token',
   }, {
     status: 201,
     headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
