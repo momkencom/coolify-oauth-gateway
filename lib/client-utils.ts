@@ -14,11 +14,11 @@ export const AVAILABLE_SCOPES = [
 export function migrateChatGptConnectorClient(client: OAuthClient): OAuthClient {
   if (client.clientId !== 'coolify_ai_9e18a52e8478') return client;
 
-  const grants = Array.isArray(client.grants) ? client.grants : [];
+  const grants: OAuthClient['grants'] = Array.isArray(client.grants) ? client.grants : [];
   const scopes = Array.isArray(client.scopes) ? client.scopes : [];
   return {
     ...client,
-    grants: [...new Set([...grants, 'refresh_token'])],
+    grants: [...new Set<OAuthClient['grants'][number]>([...grants, 'refresh_token'])],
     scopes: [...new Set([...scopes, 'offline_access'])],
   };
 }
