@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   X,
   Copy,
@@ -12,10 +12,13 @@ import {
   Play,
   AlertCircle,
   CheckCircle2,
+  KeyRound,
 } from 'lucide-react';
 import {
+  ActiveTokenSummary,
   AVAILABLE_SCOPES,
   formatClientDate,
+  formatUtcTimestamp,
   maskSecret,
   validateClientInput,
 } from '@/lib/client-utils';
@@ -28,6 +31,7 @@ interface ClientDetailDrawerProps {
   onClose: () => void;
   onUpdated: (client: ClientWithTokenCount) => void;
   onDeleted: (clientId: string) => void;
+  onTokensChanged?: () => void;
 }
 
 export default function ClientDetailDrawer({
@@ -36,6 +40,7 @@ export default function ClientDetailDrawer({
   onClose,
   onUpdated,
   onDeleted,
+  onTokensChanged,
 }: ClientDetailDrawerProps) {
   const [name, setName] = useState(client?.name ?? '');
   const [description, setDescription] = useState(client?.description ?? '');
@@ -52,6 +57,11 @@ export default function ClientDetailDrawer({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
+  // Active tokens management state
+  const [activeTokens, setActiveTokens] = useState<ActiveTokenSummary[]>([]);
+  const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
+  const [revokingAllTokens, setRevokingAllTokens] = useState(false);
+
   // Handshake verification state
   const [testingHandshake, setTestingHandshake] = useState(false);
   const [handshakeResult, setHandshakeResult] = useState<{
@@ -59,6 +69,27 @@ export default function ClientDetailDrawer({
     summary: string;
     payload?: string;
   } | null>(null);
+
+  const activeClientId = client?.clientId ?? '';
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeClientId || !adminToken) return;
+    fetch(`/api/audit?clientId=${encodeURIComponent(activeClientId)}`, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.activeTokens)) {
+          setActiveTokens(data.activeTokens);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClientId, adminToken]);
 
   const origin = useSyncExternalStore(
     () => () => {},
@@ -272,6 +303,17 @@ export default function ClientDetailDrawer({
           2
         ),
       });
+      const refreshRes = await fetch(`/api/audit?clientId=${encodeURIComponent(client.clientId)}`, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (refreshRes.ok) {
+        const refreshData = await refreshRes.json();
+        if (Array.isArray(refreshData.activeTokens)) {
+          setActiveTokens(refreshData.activeTokens);
+        }
+      }
+      onTokensChanged?.();
     } catch {
       setHandshakeResult({
         ok: false,
@@ -279,6 +321,57 @@ export default function ClientDetailDrawer({
       });
     } finally {
       setTestingHandshake(false);
+    }
+  };
+
+  const handleRevokeSingleToken = async (tokenId: string) => {
+    setRevokingTokenId(tokenId);
+    setSaveNotice(null);
+    try {
+      const res = await fetch('/api/tokens/revoke', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ tokenId, clientId: client.clientId }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const remaining = Array.isArray(data.activeTokens) ? data.activeTokens : [];
+        setActiveTokens(remaining);
+        onUpdated({ ...client, activeTokenCount: remaining.length });
+        onTokensChanged?.();
+        setSaveNotice('Active token session revoked.');
+      }
+    } finally {
+      setRevokingTokenId(null);
+    }
+  };
+
+  const handleRevokeAllClientTokens = async () => {
+    setRevokingAllTokens(true);
+    setSaveNotice(null);
+    try {
+      const res = await fetch('/api/tokens/revoke', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ clientId: client.clientId }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setActiveTokens([]);
+        onUpdated({ ...client, activeTokenCount: 0 });
+        onTokensChanged?.();
+        setSaveNotice(
+          `Revoked ${data.revokedCount ?? 0} active token session${data.revokedCount === 1 ? '' : 's'} for this client.`
+        );
+      }
+    } finally {
+      setRevokingAllTokens(false);
     }
   };
 
@@ -309,7 +402,7 @@ export default function ClientDetailDrawer({
       aria-modal="true"
       aria-labelledby="drawer-client-title"
     >
-      <div className="bg-white w-full max-w-2xl h-full border-l border-slate-200 shadow-2xl flex flex-col">
+      <div className="bg-white w-full max-w-2xl h-full border-s border-slate-200 shadow-2xl flex flex-col">
         {/* Drawer Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div className="min-w-0">
@@ -359,7 +452,7 @@ export default function ClientDetailDrawer({
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-xs font-medium text-slate-500">Client ID</span>
                 <div className="flex items-center gap-2 min-w-0">
-                  <code className="text-xs font-mono text-slate-900 truncate">
+                  <code dir="ltr" className="text-xs font-mono text-slate-900 truncate">
                     {client.clientId}
                   </code>
                   <button
@@ -381,7 +474,7 @@ export default function ClientDetailDrawer({
                 <span className="text-xs font-medium text-slate-500">Client Secret</span>
                 {client.clientSecret ? (
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <code className="text-xs font-mono text-slate-900 truncate">
+                    <code dir="ltr" className="text-xs font-mono text-slate-900 truncate">
                       {showSecret ? client.clientSecret : maskSecret(client.clientSecret)}
                     </code>
                     <button
@@ -416,6 +509,64 @@ export default function ClientDetailDrawer({
                 )}
               </div>
             </div>
+          </section>
+
+          {/* Active Token Sessions */}
+          <section className="space-y-3 pt-6 border-t border-slate-200">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Active Token Sessions ({activeTokens.length})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Revoke individual bearer sessions or invalidate all tokens issued to this client.
+                </p>
+              </div>
+              {activeTokens.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleRevokeAllClientTokens()}
+                  disabled={revokingAllTokens}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-xs font-medium text-red-600 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {revokingAllTokens ? 'Revoking All...' : 'Revoke All Tokens'}
+                </button>
+              )}
+            </div>
+
+            {activeTokens.length === 0 ? (
+              <div className="border border-slate-200 rounded-xl px-4 py-3.5 bg-slate-50/50 flex items-center gap-2.5 text-xs text-slate-500">
+                <KeyRound className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>No active OAuth2 bearer tokens for this client.</span>
+              </div>
+            ) : (
+              <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 bg-slate-50/50">
+                {activeTokens.map((tok) => (
+                  <div key={tok.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 space-y-1">
+                      <div dir="ltr" className="font-mono text-slate-900 truncate">
+                        {tok.maskedAccessToken}
+                      </div>
+                      <div dir="ltr" className="font-mono text-[11px] text-slate-500 truncate">
+                        Scopes: {tok.scopes.join(', ')}
+                      </div>
+                      <div dir="ltr" className="font-mono tabular-nums text-[11px] text-slate-400">
+                        Issued {formatUtcTimestamp(tok.createdAt)} · Expires {formatUtcTimestamp(tok.expiresAt)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeSingleToken(tok.id)}
+                      disabled={revokingTokenId === tok.id}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-red-200 hover:bg-red-50 text-red-600 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {revokingTokenId === tok.id ? 'Revoking...' : 'Revoke'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Connection Verification */}
@@ -532,6 +683,7 @@ export default function ClientDetailDrawer({
               <textarea
                 id="edit-client-redirects"
                 rows={2}
+                dir="ltr"
                 value={redirectUrisText}
                 onChange={(e) => setRedirectUrisText(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"

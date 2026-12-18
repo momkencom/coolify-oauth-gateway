@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { isValidRedirectUri, AVAILABLE_SCOPES } from '@/lib/client-utils';
@@ -124,6 +125,15 @@ export async function POST(req: NextRequest) {
       deniedRedirect.searchParams.set('error', 'access_denied');
       deniedRedirect.searchParams.set('error_description', 'The resource owner denied the authorization request.');
       if (state) deniedRedirect.searchParams.set('state', state);
+      oauthStore.addAuditLog({
+        id: 'log_' + crypto.randomBytes(8).toString('hex'),
+        timestamp: new Date().toISOString(),
+        clientName: knownClient.name,
+        action: 'Authorization Denied',
+        endpoint: '/api/oauth/authorize',
+        status: 'unauthorized',
+        details: `User denied authorization request for ${knownClient.clientId}.`,
+      });
       return NextResponse.json({ success: true, denied: true, redirectTo: deniedRedirect.toString() }, {
         headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
       });
@@ -133,6 +143,15 @@ export async function POST(req: NextRequest) {
     const hasAdminSession = oauthStore.verifyAdminSessionToken(adminToken);
     const hasValidApprovalKey = approvalKey ? oauthStore.verifyApprovalKey(approvalKey) : false;
     if (!hasAdminSession && !hasValidApprovalKey) {
+      oauthStore.addAuditLog({
+        id: 'log_' + crypto.randomBytes(8).toString('hex'),
+        timestamp: new Date().toISOString(),
+        clientName: knownClient.name,
+        action: 'Authorization Key Rejected',
+        endpoint: '/api/oauth/authorize',
+        status: 'unauthorized',
+        details: `Rejected invalid 8-digit approval key attempt for ${knownClient.clientId}.`,
+      });
       return NextResponse.json({ error: 'access_denied', error_description: 'Invalid approval access key.' }, { status: 401 });
     }
 
@@ -143,6 +162,16 @@ export async function POST(req: NextRequest) {
       scopes: requestedScopes,
       codeChallenge,
       codeChallengeMethod,
+    });
+
+    oauthStore.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: knownClient.name,
+      action: 'Authorization Approved',
+      endpoint: '/api/oauth/authorize',
+      status: 'success',
+      details: `Issued PKCE authorization code for scopes: ${requestedScopes.join(' ')}.`,
     });
 
     const targetRedirect = new URL(redirectUri);

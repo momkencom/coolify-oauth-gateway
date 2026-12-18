@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { verifyPkceChallenge, getCanonicalMcpResource, resolveMcpResource } from '@/lib/oauth-crypto';
@@ -95,10 +96,28 @@ export async function POST(req: NextRequest) {
       authCodeObj.codeChallengeMethod !== 'S256' ||
       !verifyPkceChallenge(codeVerifier, authCodeObj.codeChallenge, 'S256')
     ) {
+      oauthStore.addAuditLog({
+        id: 'log_' + crypto.randomBytes(8).toString('hex'),
+        timestamp: new Date().toISOString(),
+        clientName: client.name,
+        action: 'Token Exchange Failed',
+        endpoint: '/api/oauth/token',
+        status: 'unauthorized',
+        details: 'PKCE verification, code binding, or redirect URI check failed.',
+      });
       return tokenError('invalid_grant', 'Authorization code, redirect URI, client binding, or PKCE verification failed.');
     }
 
     const tokenRecord = oauthStore.issueStatelessTokenPair(client.clientId, client.name, authCodeObj.scopes, authCodeObj.resource);
+    oauthStore.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: client.name,
+      action: 'Token Exchange (authorization_code)',
+      endpoint: '/api/oauth/token',
+      status: 'success',
+      details: `Issued Bearer & refresh tokens for scopes: ${authCodeObj.scopes.join(' ')}.`,
+    });
     return NextResponse.json({
       access_token: tokenRecord.accessToken,
       token_type: 'Bearer',
@@ -117,11 +136,29 @@ export async function POST(req: NextRequest) {
     }
     const verifiedRefresh = oauthStore.verifyStatelessRefreshToken(refreshToken);
     if (!verifiedRefresh || verifiedRefresh.clientId !== clientId || !verifiedRefresh.aud || verifiedRefresh.aud !== resource) {
+      oauthStore.addAuditLog({
+        id: 'log_' + crypto.randomBytes(8).toString('hex'),
+        timestamp: new Date().toISOString(),
+        clientName: client.name,
+        action: 'Refresh Token Rejected',
+        endpoint: '/api/oauth/token',
+        status: 'unauthorized',
+        details: 'Invalid, expired, revoked, or resource-mismatched refresh token.',
+      });
       return tokenError('invalid_grant', 'Invalid, expired, or resource-mismatched refresh_token.');
     }
 
     oauthStore.revokeStatelessToken(refreshToken);
     const tokenRecord = oauthStore.issueStatelessTokenPair(client.clientId, client.name, verifiedRefresh.scopes, verifiedRefresh.aud);
+    oauthStore.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: client.name,
+      action: 'Token Refreshed (refresh_token)',
+      endpoint: '/api/oauth/token',
+      status: 'success',
+      details: `Rotated token pair for scopes: ${verifiedRefresh.scopes.join(' ')}.`,
+    });
     return NextResponse.json({
       access_token: tokenRecord.accessToken,
       token_type: 'Bearer',

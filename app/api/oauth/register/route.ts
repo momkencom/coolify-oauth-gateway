@@ -90,6 +90,15 @@ export async function POST(req: NextRequest) {
   };
 
   oauthStore.addClient(client);
+  oauthStore.addAuditLog({
+    id: 'log_' + crypto.randomBytes(8).toString('hex'),
+    timestamp: new Date().toISOString(),
+    clientName: client.name,
+    action: 'Dynamic Client Registered',
+    endpoint: '/api/oauth/register',
+    status: 'success',
+    details: `Registered public PKCE client ${client.clientId} with scopes: ${client.scopes.join(' ')}.`,
+  });
   return NextResponse.json({
     client_id: client.clientId,
     client_id_issued_at: Math.floor(Date.now() / 1000),

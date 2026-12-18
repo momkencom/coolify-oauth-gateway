@@ -72,6 +72,15 @@ export async function POST(req: NextRequest) {
     };
 
     oauthStore.addClient(newClient);
+    oauthStore.addAuditLog({
+      id: 'log_' + randomHex(8),
+      timestamp: new Date().toISOString(),
+      clientName: newClient.name,
+      action: 'Client Registered',
+      endpoint: '/api/clients',
+      status: 'success',
+      details: `Registered ${newClient.isTrusted ? 'verified' : 'custom'} client ${newClient.clientId} with scopes ${newClient.scopes.join(' ')}.`,
+    });
 
     return NextResponse.json(
       { client: { ...newClient, activeTokenCount: 0 } },

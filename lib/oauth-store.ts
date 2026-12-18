@@ -220,6 +220,36 @@ class OAuthStore {
     return false;
   }
 
+  rotateApprovalKey(currentKey: string, newKey: string): { ok: boolean; error?: string } {
+    if (!this.verifyApprovalKey(currentKey)) {
+      this.addAuditLog({
+        id: 'log_' + crypto.randomBytes(8).toString('hex'),
+        timestamp: new Date().toISOString(),
+        clientName: 'Gateway Admin',
+        action: 'Rotate Approval Access Key',
+        endpoint: '/api/auth/rotate-key',
+        status: 'unauthorized',
+        details: 'Rejected approval key rotation because current 8-digit key did not match.',
+      });
+      return { ok: false, error: 'Current 8-digit approval access key is incorrect.' };
+    }
+    if (!isValidEightDigitKey(newKey)) {
+      return { ok: false, error: 'New approval access key must be exactly 8 numeric digits.' };
+    }
+    this.runtimeApprovalKeyHash = hashApprovalKey(newKey);
+    this.persist();
+    this.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: 'Gateway Admin',
+      action: 'Rotate Approval Access Key',
+      endpoint: '/api/auth/rotate-key',
+      status: 'success',
+      details: 'Rotated the 8-digit approval access key used for console unlock and OAuth2 consent.',
+    });
+    return { ok: true };
+  }
+
   claimBootstrapConfig(
     targetType: UpstreamTargetType,
     targetUrl: string,
@@ -356,6 +386,10 @@ class OAuthStore {
   deleteClient(id: string) {
     const existing = this.clients.find(c => c.id === id);
     if (!existing) return false;
+    const clientTokens = this.tokens.filter(t => t.clientId === existing.clientId);
+    for (const token of clientTokens) {
+      this.markTokenRecordRevoked(token);
+    }
     this.clients = this.clients.filter(c => c.id !== id);
     this.tokens = this.tokens.filter(t => t.clientId !== existing.clientId);
     this.persist();
@@ -462,20 +496,118 @@ class OAuthStore {
     return payload;
   }
 
+  private markTokenRecordRevoked(token: OAuthToken): void {
+    this.revokedTokenJtis.add(token.id);
+    if (token.accessToken?.startsWith('at_')) {
+      const accessPayload = verifyStatelessPayload<SignedTokenPayload>(token.accessToken.slice(3), 'access');
+      if (accessPayload) this.revokedTokenJtis.add(accessPayload.jti);
+    }
+    if (token.refreshToken?.startsWith('rt_')) {
+      const refreshPayload = verifyStatelessPayload<SignedTokenPayload>(token.refreshToken.slice(3), 'refresh');
+      if (refreshPayload) this.revokedTokenJtis.add(refreshPayload.jti);
+    }
+    if (this.revokedTokenJtis.size > 5000) {
+      this.revokedTokenJtis.clear();
+    }
+  }
+
   revokeStatelessToken(tokenStr: string) {
+    let matchedClientName = 'OAuth2 Client';
     if (tokenStr.startsWith('at_')) {
       const p = verifyStatelessPayload<SignedTokenPayload>(tokenStr.slice(3), 'access');
-      if (p) this.revokedTokenJtis.add(p.jti);
+      if (p) {
+        this.revokedTokenJtis.add(p.jti);
+        matchedClientName = p.clientName;
+      }
     } else if (tokenStr.startsWith('rt_')) {
       const p = verifyStatelessPayload<SignedTokenPayload>(tokenStr.slice(3), 'refresh');
-      if (p) this.revokedTokenJtis.add(p.jti);
+      if (p) {
+        this.revokedTokenJtis.add(p.jti);
+        matchedClientName = p.clientName;
+      }
+    }
+    const matchingRecords = this.tokens.filter(
+      (t) => t.accessToken === tokenStr || t.refreshToken === tokenStr
+    );
+    for (const record of matchingRecords) {
+      matchedClientName = record.clientName;
+      this.markTokenRecordRevoked(record);
     }
     this.tokens = this.tokens.filter((t) => t.accessToken !== tokenStr && t.refreshToken !== tokenStr);
     this.persist();
+    this.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: matchedClientName,
+      action: 'Token Revoked',
+      endpoint: '/api/oauth/revoke',
+      status: 'success',
+      details: `Revoked token ${maskSecret(tokenStr)} via RFC 7009 revocation.`,
+    });
+  }
+
+  getActiveTokens(clientId?: string) {
+    const now = Date.now();
+    return this.tokens
+      .filter((t) => {
+        if (clientId && t.clientId !== clientId) return false;
+        if (this.revokedTokenJtis.has(t.id)) return false;
+        const expMs = Date.parse(t.expiresAt);
+        return Number.isNaN(expMs) || expMs > now;
+      })
+      .map((t) => ({
+        id: t.id,
+        clientId: t.clientId,
+        clientName: t.clientName,
+        scopes: t.scopes,
+        createdAt: t.createdAt,
+        expiresAt: t.expiresAt,
+        maskedAccessToken: maskSecret(t.accessToken),
+        maskedRefreshToken: t.refreshToken ? maskSecret(t.refreshToken) : null,
+      }));
+  }
+
+  revokeTokenById(tokenId: string): boolean {
+    const target = this.tokens.find((t) => t.id === tokenId);
+    if (!target) return false;
+    this.markTokenRecordRevoked(target);
+    this.tokens = this.tokens.filter((t) => t.id !== tokenId);
+    this.persist();
+    this.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: target.clientName,
+      action: 'Admin Revoked Token',
+      endpoint: '/api/tokens/revoke',
+      status: 'success',
+      details: `Revoked active session ${maskSecret(target.accessToken)} (${target.scopes.join(' ')}).`,
+    });
+    return true;
+  }
+
+  revokeAllTokensForClient(clientId: string): number {
+    const matching = this.tokens.filter((t) => t.clientId === clientId);
+    if (matching.length === 0) return 0;
+    const clientName = matching[0].clientName;
+    for (const token of matching) {
+      this.markTokenRecordRevoked(token);
+    }
+    this.tokens = this.tokens.filter((t) => t.clientId !== clientId);
+    this.persist();
+    this.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName,
+      action: 'Revoked All Client Tokens',
+      endpoint: '/api/tokens/revoke',
+      status: 'success',
+      details: `Revoked ${matching.length} active session${matching.length === 1 ? '' : 's'} for ${clientId}.`,
+    });
+    return matching.length;
   }
 
   getActiveTokensCountForClient(clientId: string) {
-    return this.tokens.filter(t => t.clientId === clientId).length;
+    return this.getActiveTokens(clientId).length;
   }
 
   // Coolify Data & MCP fallback

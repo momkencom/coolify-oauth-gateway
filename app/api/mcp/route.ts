@@ -1,8 +1,27 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { parseMcpResponseBody } from '@/lib/mcp-server';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import { getCanonicalMcpResource, hasMcpAudience } from '@/lib/oauth-crypto';
+import { evaluateMcpScope } from '@/lib/scope-policy';
+
+function recordMcpAudit(
+  clientName: string,
+  action: string,
+  status: 'success' | 'unauthorized' | 'error',
+  details: string
+) {
+  oauthStore.addAuditLog({
+    id: 'log_' + crypto.randomBytes(8).toString('hex'),
+    timestamp: new Date().toISOString(),
+    clientName,
+    action,
+    endpoint: '/mcp',
+    status,
+    details,
+  });
+}
 
 function unauthorizedMcpResponse(req: NextRequest, message: string) {
   const resource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
@@ -43,33 +62,22 @@ export async function POST(req: NextRequest) {
 
   const accessToken = extractBearerToken(req.headers.get('authorization'));
   if (!accessToken) {
+    recordMcpAudit('Unauthenticated', 'MCP Request Blocked', 'unauthorized', 'Missing OAuth2 Bearer token.');
     return unauthorizedMcpResponse(req, 'OAuth2 Bearer token required. This gateway only permits OAuth2-authenticated clients.'
     );
   }
 
   const tokenRecord = oauthStore.verifyStatelessAccessToken(accessToken);
   if (!tokenRecord) {
+    recordMcpAudit('Unknown Client', 'MCP Token Rejected', 'unauthorized', 'Invalid, expired, or revoked access token.');
     return unauthorizedMcpResponse(req, 'Unauthorized: Invalid, expired, or non-OAuth2 token. Obtain an access token via /api/oauth/authorize and /api/oauth/token.'
     );
   }
 
   const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
   if (!hasMcpAudience(tokenRecord.aud, expectedResource)) {
+    recordMcpAudit(tokenRecord.clientName, 'MCP Audience Mismatch', 'unauthorized', 'Access token audience does not match canonical /mcp resource.');
     return unauthorizedMcpResponse(req, 'Access token audience does not match this MCP resource server.');
-  }
-
-  if (!tokenRecord.scopes.includes('mcp:execute') && !tokenRecord.scopes.includes('coolify:read')) {
-    return NextResponse.json(
-      {
-        jsonrpc: '2.0',
-        error: {
-          code: -32003,
-          message: 'Insufficient OAuth2 scope. Grant mcp:execute or coolify:read.',
-        },
-        id: null,
-      },
-      { status: 403 }
-    );
   }
 
   const endpoints = resolveUpstreamEndpoints(upstream.targetUrl, upstream.targetType);
@@ -90,6 +98,40 @@ export async function POST(req: NextRequest) {
         id: null,
       },
       { status: 400 }
+    );
+  }
+
+  const rpcMethod = typeof parsedBody?.method === 'string' ? parsedBody.method : undefined;
+  const rpcParams =
+    parsedBody?.params && typeof parsedBody.params === 'object' && !Array.isArray(parsedBody.params)
+      ? (parsedBody.params as Record<string, unknown>)
+      : undefined;
+  const toolName = rpcMethod === 'tools/call' && typeof rpcParams?.name === 'string' ? rpcParams.name : undefined;
+
+  const scopeDecision = evaluateMcpScope(rpcMethod, toolName, tokenRecord.scopes);
+  if (!scopeDecision.allowed) {
+    const actionLabel = toolName ? `MCP ${rpcMethod} (${toolName})` : `MCP ${rpcMethod || 'request'}`;
+    recordMcpAudit(
+      tokenRecord.clientName,
+      `${actionLabel} Denied`,
+      'unauthorized',
+      `${scopeDecision.reason} (granted: ${tokenRecord.scopes.join(' ') || 'none'}).`
+    );
+    return NextResponse.json(
+      {
+        jsonrpc: '2.0',
+        error: {
+          code: -32003,
+          message: `Insufficient OAuth2 scope. ${scopeDecision.reason}.`,
+        },
+        id: parsedBody?.id ?? null,
+      },
+      {
+        status: 403,
+        headers: {
+          'WWW-Authenticate': `Bearer realm="Coolify OAuth2 Gateway", error="insufficient_scope", scope="${scopeDecision.requiredScopes.join(' ')}"`,
+        },
+      }
     );
   }
 
@@ -129,6 +171,14 @@ export async function POST(req: NextRequest) {
       responseHeaders['Mcp-Session-Id'] = upstreamSessionId;
     }
 
+    const actionLabel = toolName ? `MCP ${rpcMethod}: ${toolName}` : `MCP ${rpcMethod || 'JSON-RPC'}`;
+    recordMcpAudit(
+      tokenRecord.clientName,
+      actionLabel,
+      upstreamRes.ok ? 'success' : 'error',
+      `Forwarded to ${endpoints.mcpUrl} (HTTP ${upstreamRes.status}).`
+    );
+
     const text = await upstreamRes.text();
     if (upstreamRes.status === 202 || upstreamRes.status === 204 || !text.trim()) {
       return new NextResponse(null, {
@@ -154,6 +204,12 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Upstream MCP server unreachable';
+    recordMcpAudit(
+      tokenRecord.clientName,
+      toolName ? `MCP ${rpcMethod}: ${toolName}` : `MCP ${rpcMethod || 'JSON-RPC'}`,
+      'error',
+      `Upstream MCP unreachable: ${message}`
+    );
     return NextResponse.json(
       {
         jsonrpc,

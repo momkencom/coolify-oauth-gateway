@@ -1,12 +1,33 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
+import { evaluateRestScope } from '@/lib/scope-policy';
+
+function recordProxyAudit(
+  clientName: string,
+  action: string,
+  endpoint: string,
+  status: 'success' | 'unauthorized' | 'error',
+  details: string
+) {
+  oauthStore.addAuditLog({
+    id: 'log_' + crypto.randomBytes(8).toString('hex'),
+    timestamp: new Date().toISOString(),
+    clientName,
+    action,
+    endpoint,
+    status,
+    details,
+  });
+}
 
 export async function proxyCoolifyRestRequest(
   req: NextRequest,
   pathSegments: string[],
   mode: 'api_root' | 'gateway_alias'
 ) {
+  const gatewayPath = `/api/${pathSegments.join('/')}`;
   const upstream = oauthStore.getUpstreamConfigInternal();
   if (!upstream) {
     return NextResponse.json(
@@ -21,6 +42,13 @@ export async function proxyCoolifyRestRequest(
 
   const accessToken = extractBearerToken(req.headers.get('authorization'));
   if (!accessToken) {
+    recordProxyAudit(
+      'Unauthenticated',
+      `REST ${req.method}`,
+      gatewayPath,
+      'unauthorized',
+      'Rejected request without OAuth2 Bearer token.'
+    );
     return NextResponse.json(
       {
         error: 'oauth2_required',
@@ -38,6 +66,13 @@ export async function proxyCoolifyRestRequest(
 
   const tokenRecord = oauthStore.verifyStatelessAccessToken(accessToken);
   if (!tokenRecord) {
+    recordProxyAudit(
+      'Unknown Client',
+      `REST ${req.method}`,
+      gatewayPath,
+      'unauthorized',
+      'Rejected invalid, expired, or revoked OAuth2 access token.'
+    );
     return NextResponse.json(
       {
         error: 'invalid_token',
@@ -52,18 +87,27 @@ export async function proxyCoolifyRestRequest(
     );
   }
 
-  const isReadMethod = req.method === 'GET' || req.method === 'HEAD';
-  const requiredScope = isReadMethod ? 'coolify:read' : 'coolify:write';
-  if (
-    !tokenRecord.scopes.includes(requiredScope) &&
-    !(req.method === 'POST' && tokenRecord.scopes.includes('coolify:deploy'))
-  ) {
+  const scopeDecision = evaluateRestScope(req.method, pathSegments, tokenRecord.scopes);
+  if (!scopeDecision.allowed) {
+    recordProxyAudit(
+      tokenRecord.clientName,
+      `REST ${req.method} Denied`,
+      gatewayPath,
+      'unauthorized',
+      `${scopeDecision.reason} (granted: ${tokenRecord.scopes.join(' ') || 'none'}).`
+    );
     return NextResponse.json(
       {
         error: 'insufficient_scope',
-        error_description: `Missing required OAuth2 scope: ${requiredScope}`,
+        error_description: scopeDecision.reason,
+        required_scopes: scopeDecision.requiredScopes,
       },
-      { status: 403 }
+      {
+        status: 403,
+        headers: {
+          'WWW-Authenticate': `Bearer realm="Coolify OAuth2 Gateway", error="insufficient_scope", scope="${scopeDecision.requiredScopes.join(' ')}"`,
+        },
+      }
     );
   }
 
@@ -79,6 +123,7 @@ export async function proxyCoolifyRestRequest(
   }
 
   const targetEndpoint = subPath ? `${targetBase}/${subPath}${search}` : `${targetBase}${search}`;
+  const isReadMethod = req.method === 'GET' || req.method === 'HEAD';
 
   try {
     const bodyText = isReadMethod ? undefined : await req.text();
@@ -92,6 +137,14 @@ export async function proxyCoolifyRestRequest(
       body: bodyText && bodyText.length > 0 ? bodyText : undefined,
       signal: AbortSignal.timeout(10000),
     });
+
+    recordProxyAudit(
+      tokenRecord.clientName,
+      `REST ${req.method}`,
+      gatewayPath,
+      upstreamRes.ok ? 'success' : 'error',
+      `Proxied to upstream (${upstreamRes.status}).`
+    );
 
     if (upstreamRes.status === 204 || req.method === 'HEAD') {
       return new NextResponse(null, { status: upstreamRes.status });
@@ -111,6 +164,13 @@ export async function proxyCoolifyRestRequest(
     }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Upstream connection failed';
+    recordProxyAudit(
+      tokenRecord.clientName,
+      `REST ${req.method}`,
+      gatewayPath,
+      'error',
+      `Upstream failure: ${message}`
+    );
     return NextResponse.json(
       {
         error: 'bad_gateway',

@@ -194,16 +194,17 @@ export default function UpstreamSetupGate({
               <input
                 id="upstream-token"
                 type={showToken ? 'text' : 'password'}
+                dir="ltr"
                 placeholder="Paste your Coolify API Bearer token"
                 value={apiToken}
                 onChange={(e) => setApiToken(e.target.value)}
-                className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-slate-300 text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+                className="w-full ps-3.5 pe-10 py-2.5 rounded-lg border border-slate-300 text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
               />
               <button
                 type="button"
                 onClick={() => setShowToken((prev) => !prev)}
                 aria-label={showToken ? 'Hide API Token' : 'Show API Token'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -234,17 +235,18 @@ export default function UpstreamSetupGate({
                   id="setup-approval-key"
                   type={showKey ? 'text' : 'password'}
                   inputMode="numeric"
+                  dir="ltr"
                   maxLength={8}
                   placeholder="e.g. 48291037"
                   value={approvalKey}
                   onChange={(e) => setApprovalKey(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-slate-300 text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+                  className="w-full ps-3.5 pe-10 py-2.5 rounded-lg border border-slate-300 text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((prev) => !prev)}
                   aria-label={showKey ? 'Hide 8-digit key' : 'Show 8-digit key'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
                   {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>

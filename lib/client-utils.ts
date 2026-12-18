@@ -121,3 +121,27 @@ export function formatClientDate(isoString: string): string {
     timeZone: 'UTC',
   });
 }
+
+export interface ActiveTokenSummary {
+  id: string;
+  clientId: string;
+  clientName: string;
+  scopes: string[];
+  createdAt: string;
+  expiresAt: string;
+  maskedAccessToken: string;
+  maskedRefreshToken: string | null;
+}
+
+export function formatUtcTimestamp(isoString: string): string {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return 'Unknown';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[d.getUTCMonth()];
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const ss = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${month} ${day}, ${hh}:${mm}:${ss} UTC`;
+}
+

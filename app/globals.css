@@ -1,12 +1,13 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-arabic: "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-arabic: var(--font-arabic), "Noto Sans Arabic", Tahoma, Arial, sans-serif;
 }
 
-html[lang="ar"], [lang="ar"] {
+html[lang="ar"],
+[lang="ar"] {
   font-family: var(--font-arabic);
 }
 
@@ -14,8 +15,10 @@ html[lang="ar"], [lang="ar"] {
   text-align: start;
 }
 
-[dir="rtl"] input,
-[dir="rtl"] textarea,
+[dir="rtl"] input[type="url"],
+[dir="rtl"] input[type="password"],
+[dir="rtl"] input[inputmode="numeric"],
+[dir="rtl"] textarea.font-mono,
 [dir="rtl"] code,
 [dir="rtl"] pre {
   text-align: left;

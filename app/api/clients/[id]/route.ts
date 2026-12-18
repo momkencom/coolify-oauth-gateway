@@ -23,6 +23,17 @@ export async function PATCH(
 
     if (body.action === 'rotate_secret') {
       const updated = oauthStore.rotateClientSecret(id);
+      if (updated) {
+        oauthStore.addAuditLog({
+          id: 'log_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+          timestamp: new Date().toISOString(),
+          clientName: updated.name,
+          action: 'Client Secret Rotated',
+          endpoint: `/api/clients/${id}`,
+          status: 'success',
+          details: `Rotated client secret for ${updated.clientId}.`,
+        });
+      }
       return NextResponse.json({
         client: updated ? { ...updated, activeTokenCount: oauthStore.getActiveTokensCountForClient(updated.clientId) } : null,
       });
@@ -62,6 +73,18 @@ export async function PATCH(
       isTrusted: typeof body.isTrusted === 'boolean' ? body.isTrusted : existing.isTrusted,
     });
 
+    if (updated) {
+      oauthStore.addAuditLog({
+        id: 'log_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+        timestamp: new Date().toISOString(),
+        clientName: updated.name,
+        action: 'Client Updated',
+        endpoint: `/api/clients/${id}`,
+        status: 'success',
+        details: `Updated configuration for ${updated.clientId} (scopes: ${updated.scopes.join(' ')}).`,
+      });
+    }
+
     return NextResponse.json({
       client: updated ? { ...updated, activeTokenCount: oauthStore.getActiveTokensCountForClient(updated.clientId) } : null,
     });
@@ -80,9 +103,21 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
+  const existing = oauthStore.getClientById(id);
   const deleted = oauthStore.deleteClient(id);
   if (!deleted) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  }
+  if (existing) {
+    oauthStore.addAuditLog({
+      id: 'log_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16),
+      timestamp: new Date().toISOString(),
+      clientName: existing.name,
+      action: 'Client Deleted',
+      endpoint: `/api/clients/${id}`,
+      status: 'success',
+      details: `Revoked and deleted OAuth2 client ${existing.clientId} along with all active tokens.`,
+    });
   }
   return NextResponse.json({ success: true });
 }

@@ -15,6 +15,7 @@ import {
   Shield,
   Lock,
   FileCode2,
+  KeyRound,
 } from 'lucide-react';
 import {
   filterOAuthClients,
@@ -28,6 +29,8 @@ import UpstreamSetupGate from './UpstreamSetupGate';
 import UnlockGatewayCard from './UnlockGatewayCard';
 import McpProtocolTester from './McpProtocolTester';
 import OAuthFlowSimulator from './OAuthFlowSimulator';
+import AuditAndSessionsTab from './AuditAndSessionsTab';
+import RotateApprovalKeyModal from './RotateApprovalKeyModal';
 
 interface OAuthClientsWorkspaceProps {
   initialGatewayConfig: UpstreamConfigPublic;
@@ -88,8 +91,11 @@ export default function OAuthClientsWorkspace({
     }
   }, []);
 
-  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'clients' | 'oauth_simulator' | 'mcp_tester'>('clients');
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<
+    'clients' | 'audit_sessions' | 'oauth_simulator' | 'mcp_tester'
+  >('clients');
   const [showEnvPanel, setShowEnvPanel] = useState(false);
+  const [showRotateKeyModal, setShowRotateKeyModal] = useState(false);
 
   const [isEditingUpstream, setIsEditingUpstream] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
@@ -202,6 +208,7 @@ export default function OAuthClientsWorkspace({
     setAdminToken(null);
     setActiveWorkspaceTab('clients');
     setShowEnvPanel(false);
+    setShowRotateKeyModal(false);
     setClients([]);
     setSelectedClient(null);
     setShowRegisterModal(false);
@@ -393,6 +400,15 @@ export default function OAuthClientsWorkspace({
 
                   <button
                     type="button"
+                    onClick={() => setShowRotateKeyModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Rotate Key
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleLockGateway}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -506,6 +522,20 @@ export default function OAuthClientsWorkspace({
                 <button
                   type="button"
                   role="tab"
+                  data-testid="tab-audit-sessions"
+                  aria-selected={activeWorkspaceTab === 'audit_sessions'}
+                  onClick={() => setActiveWorkspaceTab('audit_sessions')}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeWorkspaceTab === 'audit_sessions'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Audit & Sessions
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   data-testid="tab-oauth-simulator"
                   aria-selected={activeWorkspaceTab === 'oauth_simulator'}
                   onClick={() => setActiveWorkspaceTab('oauth_simulator')}
@@ -540,7 +570,13 @@ export default function OAuthClientsWorkspace({
               </div>
             </div>
 
-            {activeWorkspaceTab === 'oauth_simulator' && adminToken ? (
+            {activeWorkspaceTab === 'audit_sessions' && adminToken ? (
+              <AuditAndSessionsTab
+                adminToken={adminToken}
+                clients={clients}
+                onTokensChanged={() => void fetchClients()}
+              />
+            ) : activeWorkspaceTab === 'oauth_simulator' && adminToken ? (
               <OAuthFlowSimulator
                 adminToken={adminToken}
                 clients={clients}
@@ -965,6 +1001,14 @@ export default function OAuthClientsWorkspace({
         />
       )}
 
+      {adminToken && (
+        <RotateApprovalKeyModal
+          isOpen={showRotateKeyModal}
+          adminToken={adminToken}
+          onClose={() => setShowRotateKeyModal(false)}
+        />
+      )}
+
       {selectedClient && adminToken && (
         <ClientDetailDrawer
           key={selectedClient.id}
@@ -980,6 +1024,7 @@ export default function OAuthClientsWorkspace({
           onDeleted={(deletedId) => {
             setClients((prev) => prev.filter((c) => c.id !== deletedId));
           }}
+          onTokensChanged={() => void fetchClients()}
         />
       )}
     </div>
