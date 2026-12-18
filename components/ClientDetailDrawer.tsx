@@ -22,7 +22,7 @@ import {
   maskSecret,
   validateClientInput,
 } from '@/lib/client-utils';
-import { generatePkcePair } from '@/lib/mcp-tester-utils';
+import { extractAuthorizationCode, generatePkcePair } from '@/lib/mcp-tester-utils';
 import { ClientWithTokenCount } from './RegisterClientModal';
 
 interface ClientDetailDrawerProps {
@@ -201,6 +201,23 @@ export default function ClientDetailDrawer({
     setTestingHandshake(true);
     setHandshakeResult(null);
     try {
+      if (!client.grants.includes('authorization_code')) {
+        setHandshakeResult({
+          ok: false,
+          summary: 'This client does not have the authorization_code grant enabled.',
+        });
+        return;
+      }
+
+      const targetRedirectUri = client.redirectUris[0];
+      if (!targetRedirectUri) {
+        setHandshakeResult({
+          ok: false,
+          summary: 'Register at least one redirect URI before verifying this client.',
+        });
+        return;
+      }
+
       // 1. Confirm unauthenticated / non-OAuth2 request is rejected with 401
       const unauthRes = await fetch('/mcp', {
         method: 'POST',
@@ -218,6 +235,7 @@ export default function ClientDetailDrawer({
 
       // 2. Obtain Gateway OAuth2 authorization code (with PKCE) & exchange for Bearer token
       const pkce = await generatePkcePair();
+      const requestedScope = (client.scopes.length > 0 ? client.scopes : scopes).join(' ');
       const authRes = await fetch('/api/oauth/authorize', {
         method: 'POST',
         headers: {
@@ -226,17 +244,21 @@ export default function ClientDetailDrawer({
         },
         body: JSON.stringify({
           clientId: client.clientId,
-          redirectUri: client.redirectUris[0],
-          scope: scopes.join(' '),
+          redirectUri: targetRedirectUri,
+          scope: requestedScope,
           codeChallenge: pkce.codeChallenge,
           codeChallengeMethod: pkce.codeChallengeMethod,
         }),
       });
       const authData = await authRes.json();
-      if (!authRes.ok || !authData.code) {
+      const authorizationCode = extractAuthorizationCode(authData);
+      if (!authRes.ok || !authorizationCode) {
         setHandshakeResult({
           ok: false,
-          summary: authData.error_description || 'Authorization code grant failed for this client.',
+          summary:
+            authData.error_description ||
+            authData.error ||
+            'Authorization code grant failed for this client.',
         });
         return;
       }
@@ -248,8 +270,8 @@ export default function ClientDetailDrawer({
           grant_type: 'authorization_code',
           client_id: client.clientId,
           ...(client.clientSecret ? { client_secret: client.clientSecret } : {}),
-          code: authData.code,
-          redirect_uri: client.redirectUris[0],
+          code: authorizationCode,
+          redirect_uri: targetRedirectUri,
           code_verifier: pkce.codeVerifier,
         }),
       });
@@ -257,7 +279,7 @@ export default function ClientDetailDrawer({
       if (!tokenRes.ok || !tokenData.access_token) {
         setHandshakeResult({
           ok: false,
-          summary: tokenData.error_description || 'Token exchange failed.',
+          summary: tokenData.error_description || tokenData.error || 'Token exchange failed.',
         });
         return;
       }
@@ -277,32 +299,49 @@ export default function ClientDetailDrawer({
         }),
       });
       const rawMcpText = await mcpRes.text();
-      let mcpData: { result?: { tools?: unknown[] } } | null = null;
+      let mcpData: { result?: { tools?: unknown[] }; error?: { message?: string } } | null = null;
       try {
-        mcpData = JSON.parse(rawMcpText) as { result?: { tools?: unknown[] } };
+        mcpData = JSON.parse(rawMcpText) as {
+          result?: { tools?: unknown[] };
+          error?: { message?: string };
+        };
       } catch {
         mcpData = null;
       }
       const toolCount = Array.isArray(mcpData?.result?.tools) ? mcpData.result.tools.length : 0;
+      const gatewayRejectedAuth = mcpRes.status === 401;
+      const scopeDenied = mcpRes.status === 403;
+      const ok = mcpRes.status === 200 || mcpRes.status === 502;
+
+      const summary =
+        mcpRes.status === 200
+          ? `OAuth2-only enforcement verified: unauthenticated blocked (401), PKCE token issued & accepted (${toolCount} MCP tools discovered).`
+          : mcpRes.status === 502
+          ? 'OAuth2-only enforcement verified: unauthenticated blocked (401), PKCE token issued & forwarded to upstream MCP (502 upstream unreachable).'
+          : scopeDenied
+          ? `OAuth2 token issued, but client scopes (${tokenData.scope || 'none'}) lack coolify:read or mcp:execute for MCP tools/list (403).`
+          : gatewayRejectedAuth
+          ? `OAuth2 token was rejected by /mcp (401): ${mcpData?.error?.message || 'Unauthorized'}.`
+          : `OAuth2 token issued & accepted by gateway, upstream MCP responded with HTTP ${mcpRes.status}.`;
 
       setHandshakeResult({
-        ok: mcpRes.status === 200 || mcpRes.status === 502,
-        summary:
-          mcpRes.status === 200
-            ? `OAuth2-only enforcement verified: unauthenticated blocked (401), OAuth2 token accepted (${toolCount} MCP tools).`
-            : `OAuth2-only enforcement verified: unauthenticated blocked (401), OAuth2 token accepted & forwarded to upstream (${mcpRes.status}).`,
+        ok,
+        summary,
         payload: JSON.stringify(
           {
             unauthenticated_gate_status: unauthRes.status,
+            authorization_grant: 'pkce_s256_ok',
             token_type: tokenData.token_type,
             pkce_method: pkce.codeChallengeMethod,
             scope: tokenData.scope,
             gateway_status: mcpRes.status,
+            mcp_tools_discovered: toolCount,
           },
           null,
           2
         ),
       });
+
       const refreshRes = await fetch(`/api/audit?clientId=${encodeURIComponent(client.clientId)}`, {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -311,6 +350,7 @@ export default function ClientDetailDrawer({
         const refreshData = await refreshRes.json();
         if (Array.isArray(refreshData.activeTokens)) {
           setActiveTokens(refreshData.activeTokens);
+          onUpdated({ ...client, activeTokenCount: refreshData.activeTokens.length });
         }
       }
       onTokensChanged?.();
