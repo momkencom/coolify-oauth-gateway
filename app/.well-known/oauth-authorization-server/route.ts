@@ -28,6 +28,7 @@ export async function GET(req: NextRequest) {
       'servers:manage',
       'databases:manage',
       'mcp:execute',
+      'offline_access',
     ],
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
