@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
       name: client.name,
       description: client.description,
       isTrusted: client.isTrusted,
+      status: client.status ?? 'active',
       redirectUriRegistered: redirectUri ? client.redirectUris.includes(redirectUri) : false,
       scopes: client.scopes,
     },

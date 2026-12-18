@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
+import { evaluateClientLifecycle } from '@/lib/security-policy';
 
 export async function POST(req: NextRequest) {
   let token: string | null = null;
@@ -22,6 +23,11 @@ export async function POST(req: NextRequest) {
 
   const verified = oauthStore.verifyStatelessAccessToken(token);
   if (!verified) {
+    return NextResponse.json({ active: false });
+  }
+
+  const client = oauthStore.getClientByClientId(verified.clientId);
+  if (!evaluateClientLifecycle(client).allowed) {
     return NextResponse.json({ active: false });
   }
 

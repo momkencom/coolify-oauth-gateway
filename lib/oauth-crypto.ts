@@ -181,7 +181,7 @@ export function getCanonicalMcpResource(requestOrigin: string, configuredAppUrl?
   if (parsedOrigin.protocol !== 'https:' && !(parsedOrigin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsedOrigin.hostname))) {
     throw new Error('The MCP resource origin must use HTTPS outside localhost.');
   }
-  return new URL('/mcp', parsedOrigin.origin).toString();
+  return new URL('/server/mcp', parsedOrigin.origin).toString();
 }
 
 export function resolveMcpResource(requested: string | null, expected: string): string | null {
@@ -192,13 +192,33 @@ export function resolveMcpResource(requested: string | null, expected: string): 
     const expectedUrl = new URL(expected);
     const secure = resource.protocol === 'https:' ||
       (resource.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(resource.hostname));
-    if (!secure || resource.username || resource.password || resource.hash || resource.toString() !== expectedUrl.toString()) return null;
-    return expectedUrl.toString();
+    if (!secure || resource.username || resource.password || resource.hash || resource.search) return null;
+    if (resource.origin !== expectedUrl.origin) return null;
+    const cleanPath = resource.pathname.replace(/\/+$/, '');
+    const cleanExpected = expectedUrl.pathname.replace(/\/+$/, '');
+    if (cleanPath === cleanExpected || cleanPath === '/server/mcp' || cleanPath === '/mcp') {
+      return expectedUrl.toString();
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
 export function hasMcpAudience(audience: string | undefined, expected: string): boolean {
-  return typeof audience === 'string' && audience === expected;
+  if (typeof audience !== 'string' || !audience.trim()) return false;
+  if (audience === expected) return true;
+  try {
+    const audUrl = new URL(audience);
+    const expUrl = new URL(expected);
+    if (audUrl.origin !== expUrl.origin) return false;
+    const audPath = audUrl.pathname.replace(/\/+$/, '');
+    const expPath = expUrl.pathname.replace(/\/+$/, '');
+    return (
+      (audPath === '/server/mcp' || audPath === '/mcp') &&
+      (expPath === '/server/mcp' || expPath === '/mcp')
+    );
+  } catch {
+    return false;
+  }
 }

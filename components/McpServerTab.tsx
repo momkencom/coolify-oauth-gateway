@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { mcpTools } from '@/lib/mcp-server';
+import { mcpTools } from '@/lib/mcp-catalog';
 import { Cpu, Terminal, Copy, Check, BookOpen, Layers, Server } from 'lucide-react';
 
 export default function McpServerTab() {

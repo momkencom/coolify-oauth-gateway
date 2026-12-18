@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { readPersistentState, writePersistentState } from '@/lib/sqlite-state';
-import { OAuthClient, OAuthToken, CoolifyServer, CoolifyApplication, AuditLog } from '@/types/coolify';
+import { OAuthClient, OAuthToken, CoolifyServer, CoolifyApplication, AuditLog, GatewaySecuritySettings } from '@/types/coolify';
 import {
   isSafeUpstreamUrl,
   resolveUpstreamEndpoints,
@@ -18,6 +18,18 @@ import {
   verifyApprovalKeyHash,
   verifyStatelessPayload,
 } from '@/lib/oauth-crypto';
+import {
+  ApprovalLockoutState,
+  ApprovalLockoutStatus,
+  buildWebhookPayload,
+  checkApprovalLockout,
+  createInitialLockoutState,
+  getDefaultSecuritySettings,
+  MAX_APPROVAL_KEY_FAILURES,
+  normalizeClientStatus,
+  recordApprovalFailure,
+  shouldDispatchWebhook,
+} from '@/lib/security-policy';
 
 interface PersistentOAuthState {
   clients: OAuthClient[];
@@ -30,6 +42,8 @@ interface PersistentOAuthState {
   runtimeUpstreamConfig: { targetType: UpstreamTargetType; targetUrl: string; apiToken: string; updatedAt: string } | null;
   runtimeApprovalKeyHash: { salt: string; hash: string } | null;
   signingSecret: string;
+  securitySettings?: GatewaySecuritySettings;
+  approvalKeyLockout?: ApprovalLockoutState;
 }
 
 const initialClients: OAuthClient[] = [
@@ -142,16 +156,24 @@ class OAuthStore {
 
   private runtimeApprovalKeyHash: { salt: string; hash: string } | null = null;
   private signingSecret = '';
+  private securitySettings: GatewaySecuritySettings = getDefaultSecuritySettings();
+  private approvalKeyLockout: ApprovalLockoutState = createInitialLockoutState();
 
   constructor() {
     const saved = readPersistentState<PersistentOAuthState>();
     if (saved) {
       this.clients = (saved.clients ?? this.clients).map((client) => {
+        const normalized: OAuthClient = {
+          ...client,
+          status: normalizeClientStatus(client.status),
+          readOnlyMode: Boolean(client.readOnlyMode),
+          allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
+        };
         // Remove legacy demo credentials that were committed in source code.
-        if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(client.clientId)) {
-          return { ...client, clientSecret: '' };
+        if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(normalized.clientId)) {
+          return { ...normalized, clientSecret: '' };
         }
-        return client;
+        return normalized;
       });
       this.tokens = saved.tokens ?? [];
       this.consumedAuthCodeJtis = new Set(saved.consumedAuthCodeJtis ?? []);
@@ -162,6 +184,8 @@ class OAuthStore {
       this.runtimeUpstreamConfig = saved.runtimeUpstreamConfig ?? null;
       this.runtimeApprovalKeyHash = saved.runtimeApprovalKeyHash ?? null;
       this.signingSecret = saved.signingSecret ?? '';
+      this.securitySettings = { ...getDefaultSecuritySettings(), ...(saved.securitySettings ?? {}) };
+      this.approvalKeyLockout = saved.approvalKeyLockout ?? createInitialLockoutState();
     } else {
       const rawUrl = process.env.COOLIFY_URL?.trim() || '';
       const rawToken = process.env.COOLIFY_API_TOKEN?.trim() || '';
@@ -197,6 +221,8 @@ class OAuthStore {
       runtimeUpstreamConfig: this.runtimeUpstreamConfig,
       runtimeApprovalKeyHash: this.runtimeApprovalKeyHash,
       signingSecret: this.signingSecret,
+      securitySettings: this.securitySettings,
+      approvalKeyLockout: this.approvalKeyLockout,
     };
     writePersistentState(state);
   }
@@ -220,8 +246,76 @@ class OAuthStore {
     return false;
   }
 
-  rotateApprovalKey(currentKey: string, newKey: string): { ok: boolean; error?: string } {
-    if (!this.verifyApprovalKey(currentKey)) {
+  getApprovalLockoutStatus(): ApprovalLockoutStatus {
+    return checkApprovalLockout(this.approvalKeyLockout);
+  }
+
+  verifyApprovalKeyWithLockout(
+    candidate: string,
+    contextEndpoint = '/api/auth/unlock',
+    actorName = 'Gateway Admin'
+  ): { ok: boolean; locked: boolean; retryAfterSeconds: number; attemptsRemaining: number } {
+    const current = checkApprovalLockout(this.approvalKeyLockout);
+    if (current.locked) {
+      return {
+        ok: false,
+        locked: true,
+        retryAfterSeconds: current.retryAfterSeconds,
+        attemptsRemaining: 0,
+      };
+    }
+
+    if (this.verifyApprovalKey(candidate)) {
+      if (this.approvalKeyLockout.failedAttempts > 0 || this.approvalKeyLockout.lockedUntil > 0) {
+        this.approvalKeyLockout = createInitialLockoutState();
+        this.persist();
+      }
+      return {
+        ok: true,
+        locked: false,
+        retryAfterSeconds: 0,
+        attemptsRemaining: MAX_APPROVAL_KEY_FAILURES,
+      };
+    }
+
+    const { nextState, status } = recordApprovalFailure(this.approvalKeyLockout);
+    this.approvalKeyLockout = nextState;
+    this.persist();
+
+    if (status.locked) {
+      this.addAuditLog({
+        id: 'log_' + crypto.randomBytes(8).toString('hex'),
+        timestamp: new Date().toISOString(),
+        clientName: actorName,
+        action: 'Approval Key Lockout Triggered',
+        endpoint: contextEndpoint,
+        status: 'unauthorized',
+        details: `Locked 8-digit approval key attempts for ${status.retryAfterSeconds}s after ${MAX_APPROVAL_KEY_FAILURES} consecutive failures.`,
+      });
+    }
+
+    return {
+      ok: false,
+      locked: status.locked,
+      retryAfterSeconds: status.retryAfterSeconds,
+      attemptsRemaining: status.attemptsRemaining,
+    };
+  }
+
+  rotateApprovalKey(
+    currentKey: string,
+    newKey: string
+  ): { ok: boolean; error?: string; locked?: boolean; retryAfterSeconds?: number } {
+    const check = this.verifyApprovalKeyWithLockout(currentKey, '/api/auth/rotate-key', 'Gateway Admin');
+    if (check.locked) {
+      return {
+        ok: false,
+        locked: true,
+        retryAfterSeconds: check.retryAfterSeconds,
+        error: `Too many failed key attempts. Try again in ${check.retryAfterSeconds} seconds.`,
+      };
+    }
+    if (!check.ok) {
       this.addAuditLog({
         id: 'log_' + crypto.randomBytes(8).toString('hex'),
         timestamp: new Date().toISOString(),
@@ -229,9 +323,9 @@ class OAuthStore {
         action: 'Rotate Approval Access Key',
         endpoint: '/api/auth/rotate-key',
         status: 'unauthorized',
-        details: 'Rejected approval key rotation because current 8-digit key did not match.',
+        details: `Rejected approval key rotation (${check.attemptsRemaining} attempts remaining before lockout).`,
       });
-      return { ok: false, error: 'Current 8-digit approval access key is incorrect.' };
+      return { ok: false, error: `Current 8-digit approval access key is incorrect (${check.attemptsRemaining} attempts remaining).` };
     }
     if (!isValidEightDigitKey(newKey)) {
       return { ok: false, error: 'New approval access key must be exactly 8 numeric digits.' };
@@ -285,6 +379,41 @@ class OAuthStore {
     return null;
   }
 
+  getSecuritySettings(): GatewaySecuritySettings {
+    return { ...this.securitySettings };
+  }
+
+  setSecuritySettings(next: GatewaySecuritySettings): GatewaySecuritySettings {
+    this.securitySettings = { ...next };
+    this.persist();
+    this.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: 'Gateway Admin',
+      action: 'Security Policy Updated',
+      endpoint: '/api/gateway/security',
+      status: 'success',
+      details: `Updated token TTL (${next.accessTokenTtlSeconds}s/${next.refreshTokenTtlSeconds}s), dynamic quarantine=${next.quarantineDynamicClients}, webhook=${next.webhookUrl ? 'configured' : 'off'}.`,
+    });
+    return this.getSecuritySettings();
+  }
+
+  shouldQuarantineDynamicClients(): boolean {
+    return Boolean(this.securitySettings.quarantineDynamicClients);
+  }
+
+  private getPublicSecuritySettings() {
+    return {
+      accessTokenTtlSeconds: this.securitySettings.accessTokenTtlSeconds,
+      refreshTokenTtlSeconds: this.securitySettings.refreshTokenTtlSeconds,
+      quarantineDynamicClients: this.securitySettings.quarantineDynamicClients,
+      webhookConfigured: Boolean(this.securitySettings.webhookUrl),
+      webhookUrl: this.securitySettings.webhookUrl,
+      webhookOnDenied: this.securitySettings.webhookOnDenied,
+      webhookOnDeploy: this.securitySettings.webhookOnDeploy,
+    };
+  }
+
   getUpstreamConfigPublic(): UpstreamConfigPublic {
     const active = this.getUpstreamConfigInternal();
     const approvalKeyConfigured = this.isApprovalKeyConfigured();
@@ -302,6 +431,7 @@ class OAuthStore {
         maskedToken: null,
         oauth2Only: true,
         updatedAt: null,
+        securitySettings: this.getPublicSecuritySettings(),
       };
     }
     const endpoints = resolveUpstreamEndpoints(active.targetUrl, active.targetType);
@@ -318,6 +448,7 @@ class OAuthStore {
       maskedToken: maskSecret(active.apiToken),
       oauth2Only: true,
       updatedAt: active.updatedAt,
+      securitySettings: this.getPublicSecuritySettings(),
     };
   }
 
@@ -356,24 +487,59 @@ class OAuthStore {
   }
 
   // --- Clients ---
-  getClients() { return this.clients; }
+  getClients() {
+    return this.clients.map((c) => ({
+      ...c,
+      status: normalizeClientStatus(c.status),
+      readOnlyMode: Boolean(c.readOnlyMode),
+      allowedTools: Array.isArray(c.allowedTools) ? c.allowedTools : [],
+    }));
+  }
   getClientById(id: string) {
-    return this.clients.find(c => c.id === id);
+    const found = this.clients.find(c => c.id === id);
+    if (!found) return undefined;
+    return {
+      ...found,
+      status: normalizeClientStatus(found.status),
+      readOnlyMode: Boolean(found.readOnlyMode),
+      allowedTools: Array.isArray(found.allowedTools) ? found.allowedTools : [],
+    };
   }
   getClientByClientId(clientId: string) {
-    return this.clients.find(c => c.clientId === clientId);
+    const found = this.clients.find(c => c.clientId === clientId);
+    if (!found) return undefined;
+    return {
+      ...found,
+      status: normalizeClientStatus(found.status),
+      readOnlyMode: Boolean(found.readOnlyMode),
+      allowedTools: Array.isArray(found.allowedTools) ? found.allowedTools : [],
+    };
   }
   addClient(client: OAuthClient) {
-    this.clients.unshift(client);
+    const normalized: OAuthClient = {
+      ...client,
+      status: normalizeClientStatus(client.status),
+      readOnlyMode: Boolean(client.readOnlyMode),
+      allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
+    };
+    this.clients.unshift(normalized);
     this.persist();
-    return client;
+    return normalized;
   }
-  updateClient(id: string, patch: Partial<Pick<OAuthClient, 'name' | 'description' | 'redirectUris' | 'scopes' | 'grants' | 'isTrusted'>>) {
+  updateClient(
+    id: string,
+    patch: Partial<
+      Pick<
+        OAuthClient,
+        'name' | 'description' | 'redirectUris' | 'scopes' | 'grants' | 'isTrusted' | 'status' | 'readOnlyMode' | 'allowedTools'
+      >
+    >
+  ) {
     const idx = this.clients.findIndex(c => c.id === id);
     if (idx === -1) return null;
     this.clients[idx] = { ...this.clients[idx], ...patch };
     this.persist();
-    return this.clients[idx];
+    return this.getClientById(id) ?? this.clients[idx];
   }
   rotateClientSecret(id: string) {
     const idx = this.clients.findIndex(c => c.id === id);
@@ -436,6 +602,8 @@ class OAuthStore {
     const now = Date.now();
     const accessJti = crypto.randomBytes(12).toString('hex');
     const refreshJti = crypto.randomBytes(12).toString('hex');
+    const accessTtlSec = this.securitySettings.accessTokenTtlSeconds;
+    const refreshTtlSec = this.securitySettings.refreshTokenTtlSeconds;
 
     const accessToken =
       'at_' +
@@ -447,7 +615,7 @@ class OAuthStore {
         scopes,
         aud: audience,
         iat: now,
-        exp: now + 30 * 86400 * 1000,
+        exp: now + accessTtlSec * 1000,
       });
 
     const refreshToken =
@@ -460,7 +628,7 @@ class OAuthStore {
         scopes,
         aud: audience,
         iat: now,
-        exp: now + 90 * 86400 * 1000,
+        exp: now + refreshTtlSec * 1000,
       });
 
     const record: OAuthToken = {
@@ -470,14 +638,17 @@ class OAuthStore {
       accessToken,
       refreshToken,
       scopes,
-      expiresAt: new Date(now + 30 * 86400 * 1000).toISOString(),
+      expiresAt: new Date(now + accessTtlSec * 1000).toISOString(),
       createdAt: new Date(now).toISOString(),
     };
     this.tokens.unshift(record);
     if (this.tokens.length > 200) this.tokens.pop();
     this.persist();
 
-    return record;
+    return {
+      ...record,
+      expiresInSeconds: accessTtlSec,
+    };
   }
 
   verifyStatelessAccessToken(accessToken: string): SignedTokenPayload | null {
@@ -634,10 +805,48 @@ class OAuthStore {
   }
 
   getAuditLogs() { return this.auditLogs; }
+
+  private async dispatchWebhook(url: string, payload: unknown): Promise<{ ok: boolean; status?: number; error?: string }> {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Coolify-OAuth2-Gateway/1.0',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5000),
+      });
+      return { ok: res.ok, status: res.status };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Webhook request failed' };
+    }
+  }
+
+  async sendTestWebhook(): Promise<{ ok: boolean; status?: number; error?: string }> {
+    const url = this.securitySettings.webhookUrl?.trim();
+    if (!url) {
+      return { ok: false, error: 'Configure and save a webhook URL first.' };
+    }
+    const sampleLog: AuditLog = {
+      id: 'log_test_' + crypto.randomBytes(4).toString('hex'),
+      timestamp: new Date().toISOString(),
+      clientName: 'Gateway Admin',
+      action: 'Webhook Test Ping',
+      endpoint: '/api/gateway/security',
+      status: 'success',
+      details: 'Test security alert triggered from Coolify Enterprise Gateway settings.',
+    };
+    return this.dispatchWebhook(url, buildWebhookPayload(sampleLog));
+  }
+
   addAuditLog(log: AuditLog) {
     this.auditLogs.unshift(log);
     if (this.auditLogs.length > 100) this.auditLogs.pop();
     this.persist();
+    if (shouldDispatchWebhook(this.securitySettings, log)) {
+      void this.dispatchWebhook(this.securitySettings.webhookUrl, buildWebhookPayload(log));
+    }
   }
 }
 

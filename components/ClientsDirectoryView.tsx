@@ -12,6 +12,9 @@ import {
   Trash2,
   AlertCircle,
   Shield,
+  PauseCircle,
+  PlayCircle,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   filterOAuthClients,
@@ -42,6 +45,7 @@ export default function ClientsDirectoryView() {
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
 
   const handleCopy = (value: string, key: string) => {
     navigator.clipboard.writeText(value);
@@ -51,6 +55,37 @@ export default function ClientsDirectoryView() {
 
   const toggleRevealSecret = (clientId: string) => {
     setRevealedSecrets((prev) => ({ ...prev, [clientId]: !prev[clientId] }));
+  };
+
+  const handleQuickStatusChange = async (
+    client: ClientWithTokenCount,
+    nextStatus: 'active' | 'paused'
+  ) => {
+    if (!adminToken) return;
+    setUpdatingStatusId(client.id);
+    try {
+      const res = await fetch(`/api/clients/${client.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.status === 401) {
+        lockGateway();
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data.client) {
+        setClients((prev) => prev.map((c) => (c.id === client.id ? data.client : c)));
+        if (selectedClient?.id === client.id) {
+          setSelectedClient(data.client);
+        }
+      }
+    } finally {
+      setUpdatingStatusId(null);
+    }
   };
 
   const handleDeleteClient = async (id: string) => {
@@ -280,6 +315,7 @@ export default function ClientsDirectoryView() {
             const isRevealed = Boolean(revealedSecrets[client.id]);
             const isConfirmingDelete = confirmDeleteId === client.id;
             const activeCount = client.activeTokenCount ?? 0;
+            const lifecycleStatus = client.status ?? 'active';
 
             return (
               <article
@@ -293,7 +329,7 @@ export default function ClientsDirectoryView() {
                       <h2 className="text-base font-semibold text-slate-900 truncate">
                         {client.name}
                       </h2>
-                      <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 whitespace-nowrap truncate">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                         <span
                           className={
                             client.isTrusted ? 'text-emerald-700 font-medium' : 'text-slate-600'
@@ -302,13 +338,72 @@ export default function ClientsDirectoryView() {
                           {client.isTrusted ? t('verifiedPartner') : t('customApp')}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>PKCE</span>
+                        <span
+                          className={
+                            lifecycleStatus === 'active'
+                              ? 'text-emerald-700 font-medium'
+                              : lifecycleStatus === 'paused'
+                              ? 'text-amber-700 font-medium'
+                              : 'text-red-700 font-medium'
+                          }
+                        >
+                          {lifecycleStatus === 'paused'
+                            ? t('clientStatusPaused')
+                            : lifecycleStatus === 'quarantined'
+                            ? t('clientStatusQuarantined')
+                            : t('clientStatusActive')}
+                        </span>
+                        {client.readOnlyMode && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-indigo-700 font-medium">
+                              {t('readOnlyBadge')}
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="tabular-nums">{formatClientDate(client.createdAt)}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleQuickStatusChange(
+                            client,
+                            lifecycleStatus === 'active' ? 'paused' : 'active'
+                          )
+                        }
+                        disabled={updatingStatusId === client.id}
+                        title={
+                          lifecycleStatus === 'active'
+                            ? t('pauseClientAction')
+                            : lifecycleStatus === 'quarantined'
+                            ? t('approveClientAction')
+                            : t('activateClientAction')
+                        }
+                        aria-label={`${
+                          lifecycleStatus === 'active'
+                            ? t('pauseClientAction')
+                            : lifecycleStatus === 'quarantined'
+                            ? t('approveClientAction')
+                            : t('activateClientAction')
+                        } ${client.name}`}
+                        className={`p-2 rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
+                          lifecycleStatus === 'active'
+                            ? 'text-slate-400 hover:text-amber-600 hover:bg-amber-50'
+                            : 'text-amber-600 hover:text-emerald-700 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {lifecycleStatus === 'active' ? (
+                          <PauseCircle className="w-4 h-4" />
+                        ) : lifecycleStatus === 'quarantined' ? (
+                          <ShieldCheck className="w-4 h-4" />
+                        ) : (
+                          <PlayCircle className="w-4 h-4" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setSelectedClient(client)}

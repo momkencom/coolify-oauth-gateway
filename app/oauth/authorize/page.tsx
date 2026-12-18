@@ -22,6 +22,7 @@ interface ClientPublicInfo {
   name: string;
   description: string;
   isTrusted: boolean;
+  status?: 'active' | 'paused' | 'quarantined';
   redirectUriRegistered: boolean;
   scopes: string[];
 }
@@ -85,6 +86,8 @@ function OAuthConsentForm() {
       invalid: 'Enter the 8-digit numeric approval access key.',
       badKey: 'Invalid 8-digit approval access key.',
       network: 'Network error while authorizing client.',
+      pausedWarning: 'This client is currently paused by an administrator and cannot authorize new tokens.',
+      quarantinedWarning: 'This newly registered client is quarantined and awaits administrator approval in the gateway console.',
       show: 'العربية',
     },
     ar: {
@@ -117,6 +120,8 @@ function OAuthConsentForm() {
       invalid: 'أدخل مفتاح موافقة مكوّناً من 8 أرقام.',
       badKey: 'مفتاح الموافقة غير صحيح.',
       network: 'حدث خطأ في الاتصال أثناء تفويض العميل.',
+      pausedWarning: 'تم إيقاف هذا العميل مؤقتاً بواسطة المسؤول ولا يمكنه إصدار رموز جديدة.',
+      quarantinedWarning: 'هذا العميل المسجّل حديثاً قيد الحجر الأمني وبانتظار اعتماد المسؤول من لوحة التحكم.',
       show: 'English',
     },
   }[locale];
@@ -239,6 +244,8 @@ function OAuthConsentForm() {
 
   const isMissingParams = !clientId || !redirectUri;
   const resolvedClient = clientMeta.client;
+  const isBlockedClient =
+    resolvedClient?.status === 'paused' || resolvedClient?.status === 'quarantined';
 
   return (
     <div dir={rtl ? 'rtl' : 'ltr'} lang={locale} className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -434,6 +441,17 @@ function OAuthConsentForm() {
               </div>
 
               <form onSubmit={handleApprove} noValidate className="space-y-4">
+                {isBlockedClient && (
+                  <div className="flex items-center gap-2 p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
+                    <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>
+                      {resolvedClient?.status === 'quarantined'
+                        ? copy.quarantinedWarning
+                        : copy.pausedWarning}
+                    </span>
+                  </div>
+                )}
+
                 {error && (
                   <div className="flex items-center gap-2 p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700">
                     <AlertCircle className="w-4 h-4 shrink-0" />
@@ -477,7 +495,7 @@ function OAuthConsentForm() {
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || isBlockedClient}
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <span>{submitting ? copy.approving : copy.approve}</span>

@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
   const requestedName = typeof body.client_name === 'string' ? body.client_name.trim() : '';
   const name = (requestedName || 'MCP Client').slice(0, 80);
   const clientId = randomClientId();
+  const isQuarantined = oauthStore.shouldQuarantineDynamicClients();
   const client: OAuthClient = {
     id: 'client_' + crypto.randomBytes(12).toString('hex'),
     clientId,
@@ -86,6 +87,9 @@ export async function POST(req: NextRequest) {
     grants: grantTypes as ('authorization_code' | 'refresh_token')[],
     scopes: requestedScopes,
     isTrusted: false,
+    status: isQuarantined ? 'quarantined' : 'active',
+    readOnlyMode: false,
+    allowedTools: [],
     createdAt: new Date().toISOString(),
   };
 
@@ -94,10 +98,12 @@ export async function POST(req: NextRequest) {
     id: 'log_' + crypto.randomBytes(8).toString('hex'),
     timestamp: new Date().toISOString(),
     clientName: client.name,
-    action: 'Dynamic Client Registered',
+    action: isQuarantined ? 'Dynamic Client Quarantined' : 'Dynamic Client Registered',
     endpoint: '/api/oauth/register',
-    status: 'success',
-    details: `Registered public PKCE client ${client.clientId} with scopes: ${client.scopes.join(' ')}.`,
+    status: isQuarantined ? 'unauthorized' : 'success',
+    details: isQuarantined
+      ? `Registered public PKCE client ${client.clientId} in quarantine awaiting admin approval (scopes: ${client.scopes.join(' ')}).`
+      : `Registered public PKCE client ${client.clientId} with scopes: ${client.scopes.join(' ')}.`,
   });
   return NextResponse.json({
     client_id: client.clientId,
@@ -108,6 +114,7 @@ export async function POST(req: NextRequest) {
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
     scope: client.scopes.join(' '),
+    client_status: client.status,
   }, {
     status: 201,
     headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' },

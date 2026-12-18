@@ -13,6 +13,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { ClientWithTokenCount } from './RegisterClientModal';
+import { useI18n } from './I18nProvider';
 import { maskSecret } from '@/lib/client-utils';
 import { UpstreamTargetType, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import {
@@ -122,6 +123,7 @@ export default function McpProtocolTester({
   upstreamUrl,
   onTokensChanged,
 }: McpProtocolTesterProps) {
+  const { t, locale, dir } = useI18n();
   const initialClientId = clients[0]?.clientId ?? '';
   const [selectedClientId, setSelectedClientId] = useState<string>(initialClientId);
   const [bearerToken, setBearerToken] = useState<string>(() => {
@@ -311,7 +313,7 @@ export default function McpProtocolTester({
     }
 
     const started = performance.now();
-    const res = await fetch('/mcp', {
+    const res = await fetch('/server/mcp', {
       method: 'POST',
       headers,
       body: JSON.stringify(envelope),
@@ -696,18 +698,23 @@ export default function McpProtocolTester({
   const activeTrace =
     rpcTraces.find((t) => t.id === activeTraceId) ?? rpcTraces[0] ?? null;
 
+  const checkLabelMap: Record<string, string> = {
+    gate: locale === 'ar' ? 'بوابة OAuth2 (401)' : 'OAuth2 Gate (401)',
+    init: locale === 'ar' ? 'تهيئة MCP' : 'MCP Initialize',
+    tools: locale === 'ar' ? 'اكتشاف الأدوات' : 'Tools Discovery',
+    resources: locale === 'ar' ? 'اكتشاف الموارد' : 'Resources Discovery',
+  };
+
   return (
-    <div className="space-y-6" data-testid="mcp-protocol-tester">
+    <div dir={dir} className="space-y-6" data-testid="mcp-protocol-tester">
       {/* Page Heading */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="max-w-3xl space-y-2">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
-            MCP & API Protocol Tester
+            {t('mcpHeading')}
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Verify Model Context Protocol handshakes, OAuth2 Bearer enforcement, tools, and resources on{' '}
-            <code className="font-mono text-slate-900">/mcp</code>{' '}
-            ({resolvedEndpoints.mcpUrl || 'real /mcp'}) and REST API ({resolvedEndpoints.apiRootUrl || 'real /api'}) simultaneously.
+            {t('mcpSubheading')}
           </p>
         </div>
 
@@ -720,7 +727,7 @@ export default function McpProtocolTester({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <Activity className={`w-4 h-4 ${checkingLive ? 'animate-pulse' : ''}`} />
-            {checkingLive ? 'Checking Upstream...' : 'Check Upstream MCP & API'}
+            {checkingLive ? t('mcpCheckingUpstreamBtn') : t('mcpCheckUpstreamBtn')}
           </button>
 
           <button
@@ -731,7 +738,7 @@ export default function McpProtocolTester({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <Play className="w-4 h-4" />
-            {runningSuite ? 'Running Protocol Check...' : 'Run Full Protocol Check'}
+            {runningSuite ? t('mcpRunningSuiteBtn') : t('mcpRunSuiteBtn')}
           </button>
         </div>
       </div>
@@ -739,7 +746,7 @@ export default function McpProtocolTester({
       {/* Live Upstream MCP + REST API Connection Diagnostics */}
       {liveCheckResult && (
         <section
-          aria-label="Upstream MCP and API connection diagnostics"
+          aria-label={t('mcpCheckUpstreamBtn')}
           data-testid="live-mcp-check-summary"
           className="bg-white border border-slate-200 rounded-xl overflow-hidden"
         >
@@ -755,29 +762,29 @@ export default function McpProtocolTester({
                   liveCheckResult.ok ? 'text-emerald-700' : 'text-red-700'
                 }`}
               >
-                {liveCheckResult.ok ? 'Upstream MCP Connected' : 'Upstream Connection Failed'}
+                {liveCheckResult.ok ? t('mcpConnected') : t('mcpFailed')}
               </span>
               <span className="text-slate-300" aria-hidden="true">·</span>
-              <span className="text-slate-700 font-medium">
+              <span dir="ltr" className="text-slate-700 font-medium">
                 {liveCheckResult.mode === 'mcp_proxy' ? 'MCP Proxy + REST API' : 'REST API + MCP Bridge'}
               </span>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span className="font-mono tabular-nums text-slate-700">
-                {liveCheckResult.tools.length} tools
+                {liveCheckResult.tools.length} {locale === 'ar' ? 'أداة' : 'tools'}
               </span>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span className="font-mono tabular-nums text-slate-700">
-                {liveCheckResult.resources.length} resources
+                {liveCheckResult.resources.length} {locale === 'ar' ? 'مورد' : 'resources'}
               </span>
             </div>
 
             {liveCheckResult.protocolVersion && (
-              <div className="flex items-center gap-2 text-slate-500 font-mono shrink-0">
+              <div dir="ltr" className="flex items-center gap-2 text-slate-500 font-mono shrink-0">
                 <span>MCP {liveCheckResult.protocolVersion}</span>
                 {liveCheckResult.sessionIdActive && (
                   <>
                     <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span>Session Active</span>
+                    <span>{locale === 'ar' ? 'جلسة نشطة' : 'Session Active'}</span>
                   </>
                 )}
               </div>
@@ -785,15 +792,15 @@ export default function McpProtocolTester({
           </div>
 
           {liveCheckResult.mcpCheck && liveCheckResult.apiCheck ? (
-            <div className="border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200 text-xs">
+            <div className="border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x rtl:divide-x-reverse divide-slate-200 text-xs">
               <div className="px-5 py-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-800">MCP Server Endpoint</span>
-                  <span className={`font-mono tabular-nums ${liveCheckResult.mcpCheck.ok ? 'text-emerald-700' : 'text-red-700'}`}>
-                    {liveCheckResult.mcpCheck.ok ? 'Connected' : 'Error'} · HTTP {liveCheckResult.mcpCheck.httpStatus} · {liveCheckResult.mcpCheck.latencyMs}ms
+                  <span className="font-semibold text-slate-800">{t('healthMcpLabel')}</span>
+                  <span dir="ltr" className={`font-mono tabular-nums ${liveCheckResult.mcpCheck.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {liveCheckResult.mcpCheck.ok ? t('healthReachable') : t('healthDown')} · HTTP {liveCheckResult.mcpCheck.httpStatus} · {liveCheckResult.mcpCheck.latencyMs}ms
                   </span>
                 </div>
-                <div className="font-mono text-slate-600 truncate">
+                <div dir="ltr" className="font-mono text-slate-600 truncate">
                   {liveCheckResult.mcpCheck.targetUrl}
                 </div>
                 {liveCheckResult.mcpCheck.error && (
@@ -803,12 +810,12 @@ export default function McpProtocolTester({
 
               <div className="px-5 py-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-800">Coolify REST API</span>
-                  <span className={`font-mono tabular-nums ${liveCheckResult.apiCheck.ok ? 'text-emerald-700' : 'text-red-700'}`}>
-                    {liveCheckResult.apiCheck.ok ? 'Connected' : 'Error'} · HTTP {liveCheckResult.apiCheck.httpStatus} · {liveCheckResult.apiCheck.latencyMs}ms
+                  <span className="font-semibold text-slate-800">{t('healthRestLabel')}</span>
+                  <span dir="ltr" className={`font-mono tabular-nums ${liveCheckResult.apiCheck.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {liveCheckResult.apiCheck.ok ? t('healthReachable') : t('healthDown')} · HTTP {liveCheckResult.apiCheck.httpStatus} · {liveCheckResult.apiCheck.latencyMs}ms
                   </span>
                 </div>
-                <div className="font-mono text-slate-600 truncate">
+                <div dir="ltr" className="font-mono text-slate-600 truncate">
                   {liveCheckResult.apiCheck.targetUrl}
                   {liveCheckResult.apiCheck.version
                     ? ` (v${String(liveCheckResult.apiCheck.version)})`
@@ -820,7 +827,7 @@ export default function McpProtocolTester({
               </div>
             </div>
           ) : (
-            <div className="px-5 py-2.5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+            <div dir="ltr" className="px-5 py-2.5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
               <span>
                 Target:{' '}
                 <code className="font-mono text-slate-900">{liveCheckResult.targetUrl}</code>
@@ -849,7 +856,7 @@ export default function McpProtocolTester({
 
       {/* OAuth2 Token & Auth Mode Bar */}
       <section
-        aria-label="OAuth2 test client credentials"
+        aria-label={t('mcpClientLabel')}
         className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
       >
         <div className="flex flex-col lg:flex-row lg:items-end gap-4">
@@ -858,7 +865,7 @@ export default function McpProtocolTester({
               htmlFor="mcp-test-client-select"
               className="block text-xs font-medium text-slate-700 mb-1.5"
             >
-              OAuth2 Test Client
+              {t('mcpClientLabel')}
             </label>
             <select
               id="mcp-test-client-select"
@@ -868,7 +875,7 @@ export default function McpProtocolTester({
               className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             >
               {clients.length === 0 ? (
-                <option value="">No OAuth2 clients registered</option>
+                <option value="">{t('noClientsTitle')}</option>
               ) : (
                 clients.map((c) => (
                   <option key={c.clientId} value={c.clientId}>
@@ -884,11 +891,12 @@ export default function McpProtocolTester({
               htmlFor="mcp-bearer-token-input"
               className="block text-xs font-medium text-slate-700 mb-1.5"
             >
-              Active OAuth2 Bearer Token
+              {t('mcpBearerLabel')}
             </label>
             <input
               id="mcp-bearer-token-input"
               type="text"
+              dir="ltr"
               value={sendUnauthenticated ? '' : bearerToken}
               disabled={sendUnauthenticated}
               onChange={(e) => {
@@ -898,8 +906,8 @@ export default function McpProtocolTester({
               }}
               placeholder={
                 sendUnauthenticated
-                  ? 'Unauthenticated mode enabled (tests 401 gate)'
-                  : 'Mint an OAuth2 token or paste an at_... token'
+                  ? t('mcpUnauthOn')
+                  : 'at_...'
               }
               className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 disabled:bg-slate-50 disabled:text-slate-500"
             />
@@ -913,7 +921,7 @@ export default function McpProtocolTester({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <KeyRound className="w-3.5 h-3.5" />
-              {mintingToken ? 'Minting...' : 'Mint OAuth2 Token'}
+              {mintingToken ? t('mcpMintingBtn') : t('mcpMintBtn')}
             </button>
 
             <button
@@ -925,7 +933,7 @@ export default function McpProtocolTester({
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {sendUnauthenticated ? 'Unauthenticated: ON' : 'Test 401 Gate'}
+              {sendUnauthenticated ? t('mcpUnauthOn') : t('mcpTestGateBtn')}
             </button>
 
             <label className="inline-flex items-center gap-2 text-xs text-slate-600 whitespace-nowrap cursor-pointer">
@@ -949,7 +957,7 @@ export default function McpProtocolTester({
                 }}
                 className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
               />
-              Save Bearer Token for this browser session
+              {t('mcpSaveSessionLabel')}
             </label>
           </div>
         </div>
@@ -965,13 +973,17 @@ export default function McpProtocolTester({
               <div className="flex flex-wrap items-center gap-2 text-slate-600">
                 <span className="font-medium text-emerald-700">
                   {sendUnauthenticated
-                    ? 'Sending requests without Authorization header'
-                    : 'OAuth2 Bearer Ready'}
+                    ? locale === 'ar'
+                      ? 'إرسال الطلبات بدون ترويسة التفويض'
+                      : 'Sending requests without Authorization header'
+                    : locale === 'ar'
+                      ? 'رمز OAuth2 جاهز'
+                      : 'OAuth2 Bearer Ready'}
                 </span>
                 {!sendUnauthenticated && bearerToken && (
                   <>
                     <span className="text-slate-300" aria-hidden="true">·</span>
-                    <code className="font-mono text-slate-900">
+                    <code dir="ltr" className="font-mono text-slate-900">
                       {maskSecret(bearerToken)}
                     </code>
                   </>
@@ -981,7 +993,7 @@ export default function McpProtocolTester({
                     <span className="text-slate-300" aria-hidden="true">·</span>
                     <span>{tokenMeta.clientName}</span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
-                    <code className="font-mono text-slate-700">{tokenMeta.scope}</code>
+                    <code dir="ltr" className="font-mono text-slate-700">{tokenMeta.scope}</code>
                   </>
                 )}
               </div>
@@ -992,15 +1004,15 @@ export default function McpProtocolTester({
 
       {/* Protocol Verification Strip */}
       <section
-        aria-label="MCP protocol check results"
-        className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+        aria-label={t('mcpRunSuiteBtn')}
+        className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x rtl:divide-x-reverse divide-slate-200"
       >
         {protocolChecks.map((check) => (
           <div key={check.id} className="p-4 space-y-1">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-slate-500">{check.label}</span>
+              <span className="font-medium text-slate-500">{checkLabelMap[check.id] || check.label}</span>
               {check.latencyMs !== undefined && (
-                <span className="font-mono tabular-nums text-slate-400">
+                <span dir="ltr" className="font-mono tabular-nums text-slate-400">
                   {check.latencyMs}ms
                 </span>
               )}
@@ -1019,7 +1031,9 @@ export default function McpProtocolTester({
                 </>
               )}
               {check.status === 'idle' && (
-                <span className="text-slate-500 font-normal text-xs">{check.detail}</span>
+                <span className="text-slate-500 font-normal text-xs">
+                  {locale === 'ar' ? 'في انتظار الفحص' : check.detail}
+                </span>
               )}
             </div>
           </div>
@@ -1033,14 +1047,14 @@ export default function McpProtocolTester({
           <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
             <div
               role="tablist"
-              aria-label="MCP inspection mode"
+              aria-label={t('mcpTabTools')}
               className="inline-flex items-center p-1 bg-slate-100 rounded-lg"
             >
               {(
                 [
-                  { id: 'tools', label: `Tools (${discoveredTools.length})` },
-                  { id: 'resources', label: `Resources (${discoveredResources.length})` },
-                  { id: 'raw', label: 'Raw JSON-RPC' },
+                  { id: 'tools', label: `${t('mcpTabTools')} (${discoveredTools.length})` },
+                  { id: 'resources', label: `${t('mcpTabResources')} (${discoveredResources.length})` },
+                  { id: 'raw', label: t('mcpTabRaw') },
                 ] as const
               ).map((tab) => (
                 <button
@@ -1072,7 +1086,7 @@ export default function McpProtocolTester({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${executingRpc ? 'animate-spin' : ''}`} />
-                {explorerTab === 'tools' ? 'List Tools' : 'List Resources'}
+                {explorerTab === 'tools' ? t('mcpListTools') : t('mcpListResources')}
               </button>
             )}
           </div>
@@ -1083,7 +1097,7 @@ export default function McpProtocolTester({
               {discoveredTools.length === 0 ? (
                 <div className="p-6 text-center space-y-3">
                   <p className="text-sm text-slate-600">
-                    Query <code className="font-mono text-slate-900">tools/list</code> to inspect registered Coolify MCP tools and test their parameter schemas.
+                    {t('mcpDiscoverToolsPrompt')}
                   </p>
                   <button
                     type="button"
@@ -1092,7 +1106,7 @@ export default function McpProtocolTester({
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    Discover MCP Tools
+                    {t('mcpDiscoverToolsBtn')}
                   </button>
                 </div>
               ) : (
@@ -1105,17 +1119,17 @@ export default function McpProtocolTester({
                           key={tool.name}
                           type="button"
                           onClick={() => handleSelectTool(tool)}
-                          className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                          className={`w-full text-start px-4 py-3 transition-colors cursor-pointer ${
                             isActive ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <code className="text-xs font-mono font-semibold text-slate-900">
+                            <code dir="ltr" className="text-xs font-mono font-semibold text-slate-900">
                               {tool.name}
                             </code>
                             {isActive && (
                               <span className="text-[11px] font-medium text-indigo-600">
-                                Selected
+                                {locale === 'ar' ? 'محددة' : 'Selected'}
                               </span>
                             )}
                           </div>
@@ -1131,7 +1145,8 @@ export default function McpProtocolTester({
                     <form onSubmit={handleCallSelectedTool} className="p-4 space-y-4">
                       <div>
                         <div className="text-xs font-semibold text-slate-900">
-                          Parameters for <code className="font-mono">{selectedTool.name}</code>
+                          {locale === 'ar' ? 'معاملات الأداة' : 'Parameters for'}{' '}
+                          <code dir="ltr" className="font-mono">{selectedTool.name}</code>
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {selectedTool.description}
@@ -1147,7 +1162,7 @@ export default function McpProtocolTester({
 
                       {Object.keys(selectedTool.inputSchema?.properties || {}).length === 0 ? (
                         <p className="text-xs text-slate-500">
-                          This tool accepts no arguments.
+                          {t('mcpNoArgs')}
                         </p>
                       ) : (
                         <div className="space-y-3">
@@ -1173,7 +1188,7 @@ export default function McpProtocolTester({
                                       className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-600"
                                     />
                                     <div>
-                                      <span className="font-mono font-medium text-slate-900">
+                                      <span dir="ltr" className="font-mono font-medium text-slate-900">
                                         {key}
                                       </span>
                                       {prop.description && (
@@ -1192,14 +1207,15 @@ export default function McpProtocolTester({
                                     htmlFor={`tool-arg-${key}`}
                                     className="block text-xs font-medium text-slate-800 mb-1"
                                   >
-                                    <code className="font-mono">{key}</code>
+                                    <code dir="ltr" className="font-mono">{key}</code>
                                     {isRequired && (
-                                      <span className="text-red-600 ml-1">*</span>
+                                      <span className="text-red-600 ms-1">*</span>
                                     )}
                                   </label>
                                   <input
                                     id={`tool-arg-${key}`}
                                     type="text"
+                                    dir="ltr"
                                     value={String(toolArgDrafts[key] ?? '')}
                                     onChange={(e) =>
                                       setToolArgDrafts((prev) => ({
@@ -1207,7 +1223,7 @@ export default function McpProtocolTester({
                                         [key]: e.target.value,
                                       }))
                                     }
-                                    placeholder={prop.description || `Enter ${key}`}
+                                    placeholder={prop.description || key}
                                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                                   />
                                 </div>
@@ -1223,7 +1239,7 @@ export default function McpProtocolTester({
                         className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                       >
                         <Play className="w-3.5 h-3.5" />
-                        {executingRpc ? 'Executing...' : `Execute ${selectedTool.name}`}
+                        {executingRpc ? t('mcpExecBusy') : `${t('mcpExecBtn')}: ${selectedTool.name}`}
                       </button>
                     </form>
                   )}
@@ -1238,7 +1254,7 @@ export default function McpProtocolTester({
               {discoveredResources.length === 0 ? (
                 <div className="p-6 text-center space-y-3">
                   <p className="text-sm text-slate-600">
-                    Query <code className="font-mono text-slate-900">resources/list</code> to inspect available Coolify MCP resources and read their contents.
+                    {t('mcpDiscoverResourcesPrompt')}
                   </p>
                   <button
                     type="button"
@@ -1247,7 +1263,7 @@ export default function McpProtocolTester({
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    Discover MCP Resources
+                    {t('mcpDiscoverResourcesBtn')}
                   </button>
                 </div>
               ) : (
@@ -1260,7 +1276,7 @@ export default function McpProtocolTester({
                           key={resItem.uri}
                           type="button"
                           onClick={() => setSelectedResourceUri(resItem.uri)}
-                          className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                          className={`w-full text-start px-4 py-3 transition-colors cursor-pointer ${
                             isActive ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
                           }`}
                         >
@@ -1268,11 +1284,11 @@ export default function McpProtocolTester({
                             <span className="text-xs font-semibold text-slate-900">
                               {resItem.name}
                             </span>
-                            <span className="text-[11px] font-mono text-slate-500">
+                            <span dir="ltr" className="text-[11px] font-mono text-slate-500">
                               {resItem.mimeType}
                             </span>
                           </div>
-                          <code className="block text-[11px] font-mono text-indigo-700 mt-0.5 truncate">
+                          <code dir="ltr" className="block text-[11px] font-mono text-indigo-700 mt-0.5 truncate">
                             {resItem.uri}
                           </code>
                           <p className="text-xs text-slate-500 mt-1">
@@ -1286,8 +1302,8 @@ export default function McpProtocolTester({
                   {selectedResourceUri && (
                     <div className="p-4 space-y-3">
                       <div className="text-xs text-slate-600">
-                        Selected URI:{' '}
-                        <code className="font-mono text-slate-900 break-all">
+                        {locale === 'ar' ? 'المعرّف المحدد:' : 'Selected URI:'}{' '}
+                        <code dir="ltr" className="font-mono text-slate-900 break-all">
                           {selectedResourceUri}
                         </code>
                       </div>
@@ -1298,7 +1314,7 @@ export default function McpProtocolTester({
                         className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                       >
                         <Play className="w-3.5 h-3.5" />
-                        {executingRpc ? 'Reading Resource...' : 'Read Resource (resources/read)'}
+                        {executingRpc ? t('mcpReadingResource') : t('mcpReadResourceBtn')}
                       </button>
                     </div>
                   )}
@@ -1310,7 +1326,7 @@ export default function McpProtocolTester({
           {/* Raw JSON-RPC */}
           {explorerTab === 'raw' && (
             <form onSubmit={handleSendRawRpc} className="p-4 space-y-4">
-              <div className="flex flex-wrap gap-1.5">
+              <div dir="ltr" className="flex flex-wrap gap-1.5">
                 {[
                   { method: 'initialize', params: '{"protocolVersion":"2024-11-05","capabilities":{}}' },
                   { method: 'tools/list', params: '{}' },
@@ -1344,11 +1360,12 @@ export default function McpProtocolTester({
                   htmlFor="raw-rpc-method"
                   className="block text-xs font-medium text-slate-800 mb-1"
                 >
-                  JSON-RPC Method
+                  {t('mcpRawMethodLabel')}
                 </label>
                 <input
                   id="raw-rpc-method"
                   type="text"
+                  dir="ltr"
                   value={rawMethod}
                   onChange={(e) => setRawMethod(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
@@ -1360,11 +1377,12 @@ export default function McpProtocolTester({
                   htmlFor="raw-rpc-params"
                   className="block text-xs font-medium text-slate-800 mb-1"
                 >
-                  Params JSON Object
+                  {t('mcpRawParamsLabel')}
                 </label>
                 <textarea
                   id="raw-rpc-params"
                   rows={5}
+                  dir="ltr"
                   value={rawParamsText}
                   onChange={(e) => setRawParamsText(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
@@ -1377,7 +1395,7 @@ export default function McpProtocolTester({
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
               >
                 <Terminal className="w-3.5 h-3.5" />
-                {executingRpc ? 'Sending Request...' : 'Send JSON-RPC Request'}
+                {executingRpc ? t('mcpSendingRawBtn') : t('mcpSendRawBtn')}
               </button>
             </form>
           )}
@@ -1385,14 +1403,14 @@ export default function McpProtocolTester({
 
         {/* Right Column: Live JSON-RPC Request & Response Inspector */}
         <section
-          aria-label="MCP JSON-RPC response inspector"
+          aria-label={t('mcpWireTitle')}
           className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden"
         >
           <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs min-w-0">
-              <span className="font-semibold text-slate-900">JSON-RPC Wire Trace</span>
+              <span className="font-semibold text-slate-900">{t('mcpWireTitle')}</span>
               {activeTrace && (
-                <>
+                <div dir="ltr" className="inline-flex items-center gap-2">
                   <span className="text-slate-300" aria-hidden="true">·</span>
                   <code className="font-mono text-slate-700">{activeTrace.method}</code>
                   <span className="text-slate-300" aria-hidden="true">·</span>
@@ -1407,7 +1425,7 @@ export default function McpProtocolTester({
                   <span className="font-mono tabular-nums text-slate-500">
                     {activeTrace.latencyMs}ms
                   </span>
-                </>
+                </div>
               )}
             </div>
 
@@ -1422,7 +1440,7 @@ export default function McpProtocolTester({
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                {copiedKey === 'rpc_response' ? 'Copied' : 'Copy Response'}
+                {copiedKey === 'rpc_response' ? t('copied') : t('mcpCopyResponse')}
               </button>
             )}
           </div>
@@ -1430,16 +1448,16 @@ export default function McpProtocolTester({
           {!activeTrace ? (
             <div className="p-10 text-center space-y-2">
               <p className="text-sm font-medium text-slate-800">
-                No MCP protocol traces recorded yet
+                {t('mcpNoTracesTitle')}
               </p>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Click <span className="font-medium text-slate-700">Run Full Protocol Check</span> or execute any tool or resource on the left to inspect live JSON-RPC payloads.
+                {t('mcpNoTracesDesc')}
               </p>
             </div>
           ) : (
             <div className="p-4 space-y-4">
               {rpcTraces.length > 1 && (
-                <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-100">
+                <div dir="ltr" className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-100">
                   {rpcTraces.map((trace) => (
                     <button
                       key={trace.id}
@@ -1459,8 +1477,8 @@ export default function McpProtocolTester({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span className="font-medium text-slate-700">Request Envelope</span>
-                  <span>
+                  <span className="font-medium text-slate-700">{t('mcpReqEnvelope')}</span>
+                  <span dir="ltr">
                     Auth:{' '}
                     <code className="font-mono text-slate-800">
                       {activeTrace.authMode === 'oauth2'
@@ -1469,16 +1487,17 @@ export default function McpProtocolTester({
                     </code>
                   </span>
                 </div>
-                <pre className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono overflow-x-auto max-h-40">
+                <pre dir="ltr" className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono overflow-x-auto max-h-40">
                   {activeTrace.requestPayload}
                 </pre>
               </div>
 
               <div className="space-y-1.5">
                 <div className="text-xs font-medium text-slate-700">
-                  Response Payload
+                  {t('mcpResPayload')}
                 </div>
                 <pre
+                  dir="ltr"
                   data-testid="mcp-response-payload"
                   className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono overflow-x-auto max-h-96"
                 >

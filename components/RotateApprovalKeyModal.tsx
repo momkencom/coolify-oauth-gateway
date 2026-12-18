@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { X, KeyRound, Eye, EyeOff, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useI18n } from './I18nProvider';
 
 interface RotateApprovalKeyModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export default function RotateApprovalKeyModal({
   onClose,
   onRotated,
 }: RotateApprovalKeyModalProps) {
+  const { t, dir } = useI18n();
   const [currentKey, setCurrentKey] = useState('');
   const [newKey, setNewKey] = useState('');
   const [confirmNewKey, setConfirmNewKey] = useState('');
@@ -42,19 +44,19 @@ export default function RotateApprovalKeyModal({
     setSuccess(false);
 
     if (!/^\d{8}$/.test(currentKey)) {
-      setError('Enter your current 8-digit approval access key.');
+      setError(t('rotateModalBadCurrent'));
       return;
     }
     if (!/^\d{8}$/.test(newKey)) {
-      setError('New approval access key must be exactly 8 numeric digits.');
+      setError(t('rotateModalBadNew'));
       return;
     }
     if (newKey !== confirmNewKey) {
-      setError('New approval access key and confirmation do not match.');
+      setError(t('rotateModalMismatch'));
       return;
     }
     if (newKey === currentKey) {
-      setError('New approval access key must differ from the current key.');
+      setError(t('rotateModalSame'));
       return;
     }
 
@@ -73,7 +75,7 @@ export default function RotateApprovalKeyModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error_description || 'Unable to rotate approval access key.');
+        setError(data.error_description || t('rotateModalFailed'));
         return;
       }
 
@@ -83,7 +85,7 @@ export default function RotateApprovalKeyModal({
       setConfirmNewKey('');
       onRotated?.();
     } catch {
-      setError('Network error while rotating approval access key.');
+      setError(t('rotateModalNetwork'));
     } finally {
       setSubmitting(false);
     }
@@ -91,6 +93,7 @@ export default function RotateApprovalKeyModal({
 
   return (
     <div
+      dir={dir}
       className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
@@ -104,10 +107,10 @@ export default function RotateApprovalKeyModal({
             </div>
             <div>
               <h2 id="rotate-key-title" className="text-base font-semibold text-slate-900">
-                Rotate Approval Access Key
+                {t('rotateModalTitle')}
               </h2>
               <p className="text-xs text-slate-500">
-                Update the 8-digit key used for console unlock and OAuth2 consent.
+                {t('rotateModalSubtitle')}
               </p>
             </div>
           </div>
@@ -115,7 +118,7 @@ export default function RotateApprovalKeyModal({
           <button
             type="button"
             onClick={resetAndClose}
-            aria-label="Close key rotation modal"
+            aria-label={t('closeMenu')}
             className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -133,9 +136,7 @@ export default function RotateApprovalKeyModal({
           {success && (
             <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                Approval access key rotated successfully. Existing admin session stays active until locked.
-              </span>
+              <span>{t('rotateModalSuccess')}</span>
             </div>
           )}
 
@@ -146,18 +147,19 @@ export default function RotateApprovalKeyModal({
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
             >
               {showKeys ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              {showKeys ? 'Hide digits' : 'Show digits'}
+              {showKeys ? t('settingsHideDigits') : t('settingsShowDigits')}
             </button>
           </div>
 
           <div>
             <label htmlFor="rotate-current-key" className="block text-xs font-medium text-slate-700 mb-1">
-              Current 8-Digit Key
+              {t('settingsCurrentKey')}
             </label>
             <input
               id="rotate-current-key"
               type={showKeys ? 'text' : 'password'}
               inputMode="numeric"
+              dir="ltr"
               maxLength={8}
               placeholder="12345678"
               value={currentKey}
@@ -168,12 +170,13 @@ export default function RotateApprovalKeyModal({
 
           <div>
             <label htmlFor="rotate-new-key" className="block text-xs font-medium text-slate-700 mb-1">
-              New 8-Digit Key
+              {t('settingsNewKey')}
             </label>
             <input
               id="rotate-new-key"
               type={showKeys ? 'text' : 'password'}
               inputMode="numeric"
+              dir="ltr"
               maxLength={8}
               placeholder="87654321"
               value={newKey}
@@ -184,12 +187,13 @@ export default function RotateApprovalKeyModal({
 
           <div>
             <label htmlFor="rotate-confirm-key" className="block text-xs font-medium text-slate-700 mb-1">
-              Confirm New 8-Digit Key
+              {t('settingsConfirmKey')}
             </label>
             <input
               id="rotate-confirm-key"
               type={showKeys ? 'text' : 'password'}
               inputMode="numeric"
+              dir="ltr"
               maxLength={8}
               placeholder="87654321"
               value={confirmNewKey}
@@ -204,14 +208,14 @@ export default function RotateApprovalKeyModal({
               onClick={resetAndClose}
               className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              {success ? 'Done' : 'Cancel'}
+              {success ? t('rotateModalDone') : t('cancelBtn')}
             </button>
             <button
               type="submit"
               disabled={submitting}
               className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
             >
-              {submitting ? 'Rotating Key...' : 'Update Access Key'}
+              {submitting ? t('settingsUpdatingKey') : t('rotateModalSubmit')}
             </button>
           </div>
         </form>

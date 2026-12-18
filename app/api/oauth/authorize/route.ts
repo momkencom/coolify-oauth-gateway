@@ -4,6 +4,7 @@ import { oauthStore } from '@/lib/oauth-store';
 import { isValidRedirectUri, AVAILABLE_SCOPES } from '@/lib/client-utils';
 import { extractBearerToken } from '@/lib/gateway-utils';
 import { getCanonicalMcpResource, resolveMcpResource } from '@/lib/oauth-crypto';
+import { evaluateClientLifecycle } from '@/lib/security-policy';
 
 function getPublicOrigin(req: NextRequest): string {
   const configuredUrl = process.env.APP_URL?.trim();
@@ -62,6 +63,10 @@ export async function GET(req: NextRequest) {
   if (!knownClient || !knownClient.grants.includes('authorization_code')) {
     return NextResponse.json({ error: 'unauthorized_client', error_description: 'Unknown client or authorization_code grant is not enabled.' }, { status: 400 });
   }
+  const lifecycle = evaluateClientLifecycle(knownClient);
+  if (!lifecycle.allowed) {
+    return NextResponse.json({ error: lifecycle.code || 'access_denied', error_description: lifecycle.reason }, { status: 403 });
+  }
   if (!knownClient.redirectUris.includes(redirectUri)) {
     return NextResponse.json({ error: 'invalid_request', error_description: 'redirect_uri is not registered for this client_id.' }, { status: 400 });
   }
@@ -111,6 +116,10 @@ export async function POST(req: NextRequest) {
     if (!knownClient || !knownClient.grants.includes('authorization_code') || !knownClient.redirectUris.includes(redirectUri)) {
       return NextResponse.json({ error: 'unauthorized_client', error_description: 'Client or redirect URI is not registered.' }, { status: 400 });
     }
+    const postLifecycle = evaluateClientLifecycle(knownClient);
+    if (!postLifecycle.allowed && action !== 'deny') {
+      return NextResponse.json({ error: postLifecycle.code || 'access_denied', error_description: postLifecycle.reason }, { status: 403 });
+    }
 
     const requestedScopes = parseRequestedScopes(scope, knownClient.scopes);
     if (!requestedScopes) {
@@ -141,18 +150,40 @@ export async function POST(req: NextRequest) {
 
     const adminToken = extractBearerToken(req.headers.get('authorization'));
     const hasAdminSession = oauthStore.verifyAdminSessionToken(adminToken);
-    const hasValidApprovalKey = approvalKey ? oauthStore.verifyApprovalKey(approvalKey) : false;
-    if (!hasAdminSession && !hasValidApprovalKey) {
-      oauthStore.addAuditLog({
-        id: 'log_' + crypto.randomBytes(8).toString('hex'),
-        timestamp: new Date().toISOString(),
-        clientName: knownClient.name,
-        action: 'Authorization Key Rejected',
-        endpoint: '/api/oauth/authorize',
-        status: 'unauthorized',
-        details: `Rejected invalid 8-digit approval key attempt for ${knownClient.clientId}.`,
-      });
-      return NextResponse.json({ error: 'access_denied', error_description: 'Invalid approval access key.' }, { status: 401 });
+    if (!hasAdminSession) {
+      const keyCheck = approvalKey
+        ? oauthStore.verifyApprovalKeyWithLockout(approvalKey, '/api/oauth/authorize', knownClient.name)
+        : { ok: false, locked: oauthStore.getApprovalLockoutStatus().locked, retryAfterSeconds: oauthStore.getApprovalLockoutStatus().retryAfterSeconds, attemptsRemaining: oauthStore.getApprovalLockoutStatus().attemptsRemaining };
+
+      if (keyCheck.locked) {
+        return NextResponse.json(
+          {
+            error: 'too_many_requests',
+            error_description: `Too many failed approval key attempts. Try again in ${keyCheck.retryAfterSeconds} seconds.`,
+            retryAfterSeconds: keyCheck.retryAfterSeconds,
+          },
+          { status: 429, headers: { 'Retry-After': String(keyCheck.retryAfterSeconds) } }
+        );
+      }
+
+      if (!keyCheck.ok) {
+        oauthStore.addAuditLog({
+          id: 'log_' + crypto.randomBytes(8).toString('hex'),
+          timestamp: new Date().toISOString(),
+          clientName: knownClient.name,
+          action: 'Authorization Key Rejected',
+          endpoint: '/api/oauth/authorize',
+          status: 'unauthorized',
+          details: `Rejected invalid 8-digit approval key attempt for ${knownClient.clientId} (${keyCheck.attemptsRemaining} attempts remaining).`,
+        });
+        return NextResponse.json(
+          {
+            error: 'access_denied',
+            error_description: `Invalid approval access key (${keyCheck.attemptsRemaining} attempts remaining before lockout).`,
+          },
+          { status: 401 }
+        );
+      }
     }
 
     const code = oauthStore.issueStatelessAuthCode({

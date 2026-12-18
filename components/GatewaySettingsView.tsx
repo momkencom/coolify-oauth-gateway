@@ -12,19 +12,44 @@ import {
   KeyRound,
   Server,
   ShieldAlert,
+  Clock,
+  BellRing,
+  Send,
 } from 'lucide-react';
 import {
   isSafeUpstreamUrl,
   resolveUpstreamEndpoints,
   validateUpstreamConfig,
 } from '@/lib/gateway-utils';
+import {
+  DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+  DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
+  validateSecuritySettingsInput,
+} from '@/lib/security-policy';
 import { useGatewayConsole } from './EnterpriseConsoleShell';
 import { useI18n } from './I18nProvider';
+import UpstreamHealthBanner from './UpstreamHealthBanner';
+
+const ACCESS_TTL_OPTIONS = [
+  { value: 900, labelEn: '15 minutes (900s)', labelAr: '15 دقيقة (900 ث)' },
+  { value: 3600, labelEn: '1 hour (3600s)', labelAr: 'ساعة واحدة (3600 ث)' },
+  { value: 86400, labelEn: '24 hours (86400s)', labelAr: '24 ساعة (86400 ث)' },
+  { value: 604800, labelEn: '7 days (604800s)', labelAr: '7 أيام (604800 ث)' },
+  { value: 2592000, labelEn: '30 days (default)', labelAr: '30 يوماً (الافتراضي)' },
+];
+
+const REFRESH_TTL_OPTIONS = [
+  { value: 86400, labelEn: '24 hours (86400s)', labelAr: '24 ساعة (86400 ث)' },
+  { value: 604800, labelEn: '7 days (604800s)', labelAr: '7 أيام (604800 ث)' },
+  { value: 2592000, labelEn: '30 days (2592000s)', labelAr: '30 يوماً (2592000 ث)' },
+  { value: 7776000, labelEn: '90 days (default)', labelAr: '90 يوماً (الافتراضي)' },
+  { value: 15552000, labelEn: '180 days (max)', labelAr: '180 يوماً (الحد الأقصى)' },
+];
 
 export default function GatewaySettingsView() {
   const router = useRouter();
   const { gatewayConfig, setGatewayConfig, adminToken, origin, lockGateway } = useGatewayConsole();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   // Upstream settings form
   const [targetUrl, setTargetUrl] = useState(gatewayConfig.targetUrl ?? '');
@@ -33,6 +58,30 @@ export default function GatewaySettingsView() {
   const [savingUpstream, setSavingUpstream] = useState(false);
   const [upstreamError, setUpstreamError] = useState<string | null>(null);
   const [upstreamSaved, setUpstreamSaved] = useState(false);
+
+  // Security & webhook settings form
+  const initialSec = gatewayConfig.securitySettings;
+  const [accessTokenTtlSeconds, setAccessTokenTtlSeconds] = useState<number>(
+    initialSec?.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS
+  );
+  const [refreshTokenTtlSeconds, setRefreshTokenTtlSeconds] = useState<number>(
+    initialSec?.refreshTokenTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS
+  );
+  const [quarantineDynamicClients, setQuarantineDynamicClients] = useState<boolean>(
+    Boolean(initialSec?.quarantineDynamicClients)
+  );
+  const [webhookUrl, setWebhookUrl] = useState<string>(initialSec?.webhookUrl ?? '');
+  const [webhookOnDenied, setWebhookOnDenied] = useState<boolean>(
+    initialSec?.webhookOnDenied ?? true
+  );
+  const [webhookOnDeploy, setWebhookOnDeploy] = useState<boolean>(
+    initialSec?.webhookOnDeploy ?? true
+  );
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [policySaved, setPolicySaved] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [webhookTestMsg, setWebhookTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Key rotation form
   const [currentKey, setCurrentKey] = useState('');
@@ -111,25 +160,125 @@ export default function GatewaySettingsView() {
     }
   };
 
+  const handleSaveSecurityPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPolicyError(null);
+    setPolicySaved(false);
+    setWebhookTestMsg(null);
+
+    const validation = validateSecuritySettingsInput({
+      accessTokenTtlSeconds,
+      refreshTokenTtlSeconds,
+      quarantineDynamicClients,
+      webhookUrl,
+      webhookOnDenied,
+      webhookOnDeploy,
+    });
+
+    if (!validation.valid) {
+      const firstErr = Object.values(validation.errors)[0];
+      setPolicyError(firstErr || 'Invalid security policy values.');
+      return;
+    }
+
+    setSavingPolicy(true);
+    try {
+      const res = await fetch('/api/gateway/security', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify(validation.normalized),
+      });
+      if (res.status === 401) {
+        lockGateway();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        const firstErr = data?.errors ? Object.values(data.errors)[0] : null;
+        setPolicyError(
+          (typeof firstErr === 'string' && firstErr) ||
+            data.error_description ||
+            'Failed to update security policy.'
+        );
+        return;
+      }
+      if (data.config) {
+        setGatewayConfig(data.config);
+      }
+      if (data.securitySettings) {
+        setAccessTokenTtlSeconds(data.securitySettings.accessTokenTtlSeconds);
+        setRefreshTokenTtlSeconds(data.securitySettings.refreshTokenTtlSeconds);
+        setQuarantineDynamicClients(Boolean(data.securitySettings.quarantineDynamicClients));
+        setWebhookUrl(data.securitySettings.webhookUrl ?? '');
+        setWebhookOnDenied(Boolean(data.securitySettings.webhookOnDenied));
+        setWebhookOnDeploy(Boolean(data.securitySettings.webhookOnDeploy));
+      }
+      setPolicySaved(true);
+    } catch {
+      setPolicyError('Network error while saving security policies.');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    setTestingWebhook(true);
+    setWebhookTestMsg(null);
+    setPolicyError(null);
+    try {
+      const res = await fetch('/api/gateway/security', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ action: 'test_webhook' }),
+      });
+      if (res.status === 401) {
+        lockGateway();
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setWebhookTestMsg({
+          ok: true,
+          text: `${t('settingsWebhookTestOk')}${data.status ? ` (HTTP ${data.status})` : ''}`,
+        });
+      } else {
+        setWebhookTestMsg({
+          ok: false,
+          text: data.error || t('settingsWebhookTestFail'),
+        });
+      }
+    } catch {
+      setWebhookTestMsg({ ok: false, text: t('settingsWebhookTestFail') });
+    } finally {
+      setTestingWebhook(false);
+    }
+  };
+
   const handleRotateKey = async (e: React.FormEvent) => {
     e.preventDefault();
     setKeyError(null);
     setKeySuccess(false);
 
     if (!/^\d{8}$/.test(currentKey)) {
-      setKeyError('Enter your current 8-digit approval access key.');
+      setKeyError(t('rotateModalBadCurrent'));
       return;
     }
     if (!/^\d{8}$/.test(newKey)) {
-      setKeyError('New approval access key must be exactly 8 numeric digits.');
+      setKeyError(t('rotateModalBadNew'));
       return;
     }
     if (newKey !== confirmNewKey) {
-      setKeyError('New key and confirmation do not match.');
+      setKeyError(t('rotateModalMismatch'));
       return;
     }
     if (newKey === currentKey) {
-      setKeyError('New key must differ from your current key.');
+      setKeyError(t('rotateModalSame'));
       return;
     }
 
@@ -149,7 +298,7 @@ export default function GatewaySettingsView() {
       }
       const data = await res.json();
       if (!res.ok) {
-        setKeyError(data.error_description || 'Unable to rotate approval key.');
+        setKeyError(data.error_description || t('rotateModalFailed'));
         return;
       }
       setCurrentKey('');
@@ -157,7 +306,7 @@ export default function GatewaySettingsView() {
       setConfirmNewKey('');
       setKeySuccess(true);
     } catch {
-      setKeyError('Network error while rotating approval key.');
+      setKeyError(t('rotateModalNetwork'));
     } finally {
       setRotatingKey(false);
     }
@@ -194,7 +343,7 @@ export default function GatewaySettingsView() {
     {
       id: 'pr',
       label: 'RFC 9728 Protected Resource (MCP)',
-      url: `${origin}/.well-known/oauth-protected-resource/mcp`,
+      url: `${origin}/.well-known/oauth-protected-resource/server/mcp`,
     },
     {
       id: 'reg',
@@ -204,7 +353,12 @@ export default function GatewaySettingsView() {
     {
       id: 'mcp',
       label: 'OAuth2-Protected MCP Endpoint',
-      url: `${origin}/mcp`,
+      url: `${origin}/server/mcp`,
+    },
+    {
+      id: 'rest',
+      label: 'OAuth2-Protected REST API Root',
+      url: `${origin}/server/api`,
     },
   ];
 
@@ -218,6 +372,9 @@ export default function GatewaySettingsView() {
           {t('settingsSubheading')}
         </p>
       </div>
+
+      {/* Real-time Upstream Coolify Health Banner */}
+      <UpstreamHealthBanner adminToken={adminToken} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* Upstream Coolify Connection Card */}
@@ -247,7 +404,7 @@ export default function GatewaySettingsView() {
             )}
 
             <div className="text-xs text-slate-500 flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-              <span>Active Masked Token</span>
+              <span>{t('settingsActiveMaskedToken')}</span>
               <code dir="ltr" className="font-mono text-slate-800">
                 {gatewayConfig.maskedToken || '—'}
               </code>
@@ -343,7 +500,7 @@ export default function GatewaySettingsView() {
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
               >
                 {showKeys ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                <span>{showKeys ? 'Hide digits' : 'Show digits'}</span>
+                <span>{showKeys ? t('settingsHideDigits') : t('settingsShowDigits')}</span>
               </button>
             </div>
 
@@ -411,6 +568,203 @@ export default function GatewaySettingsView() {
           </form>
         </section>
       </div>
+
+      {/* Token Lifetimes, Quarantine Policy & Security Webhook Alerts */}
+      <form
+        onSubmit={handleSaveSecurityPolicy}
+        noValidate
+        data-testid="security-policy-form"
+        className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
+      >
+        {/* Token Lifetimes & Quarantine Card */}
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                {t('settingsTokenPolicyTitle')}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">{t('settingsTokenPolicyDesc')}</p>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {policyError && (
+              <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{policyError}</span>
+              </div>
+            )}
+            {policySaved && (
+              <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{t('settingsPolicySaved')}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="settings-access-ttl"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  {t('settingsAccessTtlLabel')}
+                </label>
+                <select
+                  id="settings-access-ttl"
+                  value={accessTokenTtlSeconds}
+                  onChange={(e) => setAccessTokenTtlSeconds(Number(e.target.value))}
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                >
+                  {ACCESS_TTL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {locale === 'ar' ? opt.labelAr : opt.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-refresh-ttl"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  {t('settingsRefreshTtlLabel')}
+                </label>
+                <select
+                  id="settings-refresh-ttl"
+                  value={refreshTokenTtlSeconds}
+                  onChange={(e) => setRefreshTokenTtlSeconds(Number(e.target.value))}
+                  className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                >
+                  {REFRESH_TTL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {locale === 'ar' ? opt.labelAr : opt.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="quarantine-dynamic-clients-toggle"
+                checked={quarantineDynamicClients}
+                onChange={(e) => setQuarantineDynamicClients(e.target.checked)}
+                className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-600"
+              />
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-slate-900">
+                  {t('settingsQuarantineDynamicLabel')}
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {t('settingsQuarantineDynamicDesc')}
+                </p>
+              </div>
+            </label>
+          </div>
+        </section>
+
+        {/* Webhook Alerts Card */}
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <BellRing className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                {t('settingsWebhookTitle')}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">{t('settingsWebhookDesc')}</p>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {webhookTestMsg && (
+              <div
+                className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                  webhookTestMsg.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-red-200 bg-red-50 text-red-700'
+                }`}
+              >
+                {webhookTestMsg.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                )}
+                <span>{webhookTestMsg.text}</span>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="settings-webhook-url"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                {t('settingsWebhookUrlLabel')}
+              </label>
+              <input
+                id="settings-webhook-url"
+                type="url"
+                dir="ltr"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                placeholder="https://hooks.yourdomain.com/coolify-security"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              />
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={webhookOnDenied}
+                  onChange={(e) => setWebhookOnDenied(e.target.checked)}
+                  className="rounded text-indigo-600 focus:ring-indigo-600"
+                />
+                <span>{t('settingsWebhookOnDenied')}</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={webhookOnDeploy}
+                  onChange={(e) => setWebhookOnDeploy(e.target.checked)}
+                  className="rounded text-indigo-600 focus:ring-indigo-600"
+                />
+                <span>{t('settingsWebhookOnDeploy')}</span>
+              </label>
+            </div>
+
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                data-testid="test-webhook-btn"
+                onClick={() => void handleTestWebhook()}
+                disabled={testingWebhook || !webhookUrl.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {testingWebhook ? t('settingsTestingWebhook') : t('settingsTestWebhookBtn')}
+                </span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={savingPolicy}
+                data-testid="save-security-policy-btn"
+                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                {savingPolicy ? t('settingsSaving') : t('settingsSavePolicyBtn')}
+              </button>
+            </div>
+          </div>
+        </section>
+      </form>
 
       {/* Discovery Endpoints */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">

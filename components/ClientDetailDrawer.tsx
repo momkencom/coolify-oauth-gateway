@@ -13,6 +13,8 @@ import {
   AlertCircle,
   CheckCircle2,
   KeyRound,
+  ShieldAlert,
+  Plus,
 } from 'lucide-react';
 import {
   ActiveTokenSummary,
@@ -22,8 +24,11 @@ import {
   maskSecret,
   validateClientInput,
 } from '@/lib/client-utils';
+import { mcpTools } from '@/lib/mcp-catalog';
 import { extractAuthorizationCode, generatePkcePair } from '@/lib/mcp-tester-utils';
+import { ClientLifecycleStatus } from '@/types/coolify';
 import { ClientWithTokenCount } from './RegisterClientModal';
+import { useI18n } from './I18nProvider';
 
 interface ClientDetailDrawerProps {
   client: ClientWithTokenCount | null;
@@ -42,12 +47,24 @@ export default function ClientDetailDrawer({
   onDeleted,
   onTokensChanged,
 }: ClientDetailDrawerProps) {
+  const { t, dir } = useI18n();
   const [name, setName] = useState(client?.name ?? '');
   const [description, setDescription] = useState(client?.description ?? '');
   const [redirectUrisText, setRedirectUrisText] = useState(
     client?.redirectUris.join('\n') ?? ''
   );
   const [scopes, setScopes] = useState<string[]>(client?.scopes ?? []);
+  const [lifecycleStatus, setLifecycleStatus] = useState<ClientLifecycleStatus>(
+    client?.status ?? 'active'
+  );
+  const [readOnlyMode, setReadOnlyMode] = useState<boolean>(
+    Boolean(client?.readOnlyMode)
+  );
+  const [allowedTools, setAllowedTools] = useState<string[]>(
+    Array.isArray(client?.allowedTools) ? client.allowedTools : []
+  );
+  const [customToolName, setCustomToolName] = useState('');
+
   const [showSecret, setShowSecret] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -99,6 +116,9 @@ export default function ClientDetailDrawer({
 
   if (!client) return null;
 
+  const builtInToolNames = mcpTools.map((tool) => tool.name);
+  const allToolOptions = [...new Set([...builtInToolNames, ...allowedTools])];
+
   const handleCopy = (value: string, field: string) => {
     navigator.clipboard.writeText(value);
     setCopiedField(field);
@@ -109,6 +129,19 @@ export default function ClientDetailDrawer({
     setScopes((prev) =>
       prev.includes(scopeId) ? prev.filter((s) => s !== scopeId) : [...prev, scopeId]
     );
+  };
+
+  const toggleAllowedTool = (toolName: string) => {
+    setAllowedTools((prev) =>
+      prev.includes(toolName) ? prev.filter((item) => item !== toolName) : [...prev, toolName]
+    );
+  };
+
+  const handleAddCustomTool = () => {
+    const cleaned = customToolName.trim();
+    if (!cleaned) return;
+    setAllowedTools((prev) => (prev.includes(cleaned) ? prev : [...prev, cleaned]));
+    setCustomToolName('');
   };
 
   const handleSaveChanges = async (e: React.FormEvent) => {
@@ -142,12 +175,15 @@ export default function ClientDetailDrawer({
           description,
           redirectUris: validation.parsedRedirectUris,
           scopes,
+          status: lifecycleStatus,
+          readOnlyMode,
+          allowedTools,
         }),
       });
       const data = await res.json();
       if (res.ok && data.client) {
         onUpdated(data.client);
-        setSaveNotice('Client configuration saved.');
+        setSaveNotice(t('drawerSavedMsg'));
       } else if (data.errors) {
         setErrors(data.errors);
       }
@@ -172,7 +208,7 @@ export default function ClientDetailDrawer({
       if (res.ok && data.client) {
         onUpdated(data.client);
         setShowSecret(true);
-        setSaveNotice('Client secret rotated. Update your AI client configuration.');
+        setSaveNotice(t('drawerRotatedMsg'));
       }
     } finally {
       setRotating(false);
@@ -219,7 +255,7 @@ export default function ClientDetailDrawer({
       }
 
       // 1. Confirm unauthenticated / non-OAuth2 request is rejected with 401
-      const unauthRes = await fetch('/mcp', {
+      const unauthRes = await fetch('/server/mcp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 0 }),
@@ -284,8 +320,8 @@ export default function ClientDetailDrawer({
         return;
       }
 
-      // 3. Call /mcp using the Gateway OAuth2 Bearer token
-      const mcpRes = await fetch('/mcp', {
+      // 3. Call /server/mcp using the Gateway OAuth2 Bearer token
+      const mcpRes = await fetch('/server/mcp', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -321,7 +357,7 @@ export default function ClientDetailDrawer({
           : scopeDenied
           ? `OAuth2 token issued, but client scopes (${tokenData.scope || 'none'}) lack coolify:read or mcp:execute for MCP tools/list (403).`
           : gatewayRejectedAuth
-          ? `OAuth2 token was rejected by /mcp (401): ${mcpData?.error?.message || 'Unauthorized'}.`
+          ? `OAuth2 token was rejected by /server/mcp (401): ${mcpData?.error?.message || 'Unauthorized'}.`
           : `OAuth2 token issued & accepted by gateway, upstream MCP responded with HTTP ${mcpRes.status}.`;
 
       setHandshakeResult({
@@ -382,7 +418,7 @@ export default function ClientDetailDrawer({
         setActiveTokens(remaining);
         onUpdated({ ...client, activeTokenCount: remaining.length });
         onTokensChanged?.();
-        setSaveNotice('Active token session revoked.');
+        setSaveNotice(t('drawerTokenRevokedMsg'));
       }
     } finally {
       setRevokingTokenId(null);
@@ -419,8 +455,8 @@ export default function ClientDetailDrawer({
     {
       mcpServers: {
         coolify: {
-          url: `${origin}/mcp`,
-          apiBaseUrl: `${origin}/api/v1/{path}`,
+          url: `${origin}/server/mcp`,
+          apiBaseUrl: `${origin}/server/api/{path}`,
           oauth2: {
             discoveryUrl: `${origin}/.well-known/oauth-authorization-server`,
             clientId: client.clientId,
@@ -437,6 +473,7 @@ export default function ClientDetailDrawer({
 
   return (
     <div
+      dir={dir}
       className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex justify-end"
       role="dialog"
       aria-modal="true"
@@ -450,14 +487,14 @@ export default function ClientDetailDrawer({
               {client.name}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              {client.isTrusted ? 'Verified Partner' : 'Custom Integration'} · Created{' '}
+              {client.isTrusted ? t('verifiedPartner') : t('customApp')} · {t('drawerCreatedPrefix')}{' '}
               {formatClientDate(client.createdAt)}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close client details"
+            aria-label={t('drawerClose')}
             className="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
@@ -476,7 +513,7 @@ export default function ClientDetailDrawer({
           {/* Credentials & Secret Rotation */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">OAuth2 Credentials</h3>
+              <h3 className="text-sm font-semibold text-slate-900">{t('drawerCredentials')}</h3>
               <button
                 type="button"
                 onClick={handleRotateSecret}
@@ -484,13 +521,13 @@ export default function ClientDetailDrawer({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${rotating ? 'animate-spin' : ''}`} />
-                Rotate Secret
+                {t('drawerRotateSecret')}
               </button>
             </div>
 
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 bg-slate-50/50">
               <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-slate-500">Client ID</span>
+                <span className="text-xs font-medium text-slate-500">{t('clientIdLabel')}</span>
                 <div className="flex items-center gap-2 min-w-0">
                   <code dir="ltr" className="text-xs font-mono text-slate-900 truncate">
                     {client.clientId}
@@ -511,7 +548,7 @@ export default function ClientDetailDrawer({
               </div>
 
               <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-slate-500">Client Secret</span>
+                <span className="text-xs font-medium text-slate-500">{t('clientSecretLabel')}</span>
                 {client.clientSecret ? (
                   <div className="flex items-center gap-1.5 min-w-0">
                     <code dir="ltr" className="text-xs font-mono text-slate-900 truncate">
@@ -544,7 +581,7 @@ export default function ClientDetailDrawer({
                   </div>
                 ) : (
                   <span className="text-xs font-mono text-slate-500">
-                    Public PKCE client (no secret required)
+                    {t('drawerPublicClientHint')}
                   </span>
                 )}
               </div>
@@ -556,10 +593,10 @@ export default function ClientDetailDrawer({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Active Token Sessions ({activeTokens.length})
+                  {t('drawerActiveSessionsTitle')} ({activeTokens.length})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Revoke individual bearer sessions or invalidate all tokens issued to this client.
+                  {t('drawerActiveSessionsDesc')}
                 </p>
               </div>
               {activeTokens.length > 0 && (
@@ -570,7 +607,7 @@ export default function ClientDetailDrawer({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-xs font-medium text-red-600 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  {revokingAllTokens ? 'Revoking All...' : 'Revoke All Tokens'}
+                  {revokingAllTokens ? t('drawerRevokingAll') : t('drawerRevokeAll')}
                 </button>
               )}
             </div>
@@ -578,7 +615,7 @@ export default function ClientDetailDrawer({
             {activeTokens.length === 0 ? (
               <div className="border border-slate-200 rounded-xl px-4 py-3.5 bg-slate-50/50 flex items-center gap-2.5 text-xs text-slate-500">
                 <KeyRound className="w-4 h-4 text-slate-400 shrink-0" />
-                <span>No active OAuth2 bearer tokens for this client.</span>
+                <span>{t('drawerNoActiveTokens')}</span>
               </div>
             ) : (
               <div className="border border-slate-200 rounded-xl divide-y divide-slate-200 bg-slate-50/50">
@@ -601,7 +638,7 @@ export default function ClientDetailDrawer({
                       disabled={revokingTokenId === tok.id}
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-red-200 hover:bg-red-50 text-red-600 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                     >
-                      {revokingTokenId === tok.id ? 'Revoking...' : 'Revoke'}
+                      {revokingTokenId === tok.id ? t('revoking') : t('revokeBtn')}
                     </button>
                   </div>
                 ))}
@@ -614,10 +651,10 @@ export default function ClientDetailDrawer({
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  OAuth2 & MCP Connection Check
+                  {t('drawerCheckTitle')}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Verify authorization code grant, token issuance, and MCP tool discovery.
+                  {t('drawerCheckDesc')}
                 </p>
               </div>
               <button
@@ -627,7 +664,7 @@ export default function ClientDetailDrawer({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <Play className="w-3.5 h-3.5" />
-                {testingHandshake ? 'Verifying...' : 'Verify Connection'}
+                {testingHandshake ? t('drawerVerifyingBtn') : t('drawerVerifyBtn')}
               </button>
             </div>
 
@@ -648,7 +685,7 @@ export default function ClientDetailDrawer({
                   <span>{handshakeResult.summary}</span>
                 </div>
                 {handshakeResult.payload && (
-                  <pre className="bg-slate-900 text-slate-100 p-3 rounded-lg font-mono text-[11px] overflow-x-auto">
+                  <pre dir="ltr" className="bg-slate-900 text-slate-100 p-3 rounded-lg font-mono text-[11px] overflow-x-auto">
                     {handshakeResult.payload}
                   </pre>
                 )}
@@ -661,10 +698,10 @@ export default function ClientDetailDrawer({
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  MCP & OAuth2 Client Manifest
+                  {t('drawerManifestTitle')}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Endpoint configuration for ChatGPT Custom Actions, Claude Desktop, and Cursor.
+                  {t('drawerManifestDesc')}
                 </p>
               </div>
               <button
@@ -677,21 +714,133 @@ export default function ClientDetailDrawer({
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                Copy JSON
+                {copiedField === 'drawer_snippet' ? t('copied') : t('drawerCopyJson')}
               </button>
             </div>
-            <pre className="bg-slate-900 text-slate-100 p-4 rounded-xl text-xs font-mono overflow-x-auto">
+            <pre dir="ltr" className="bg-slate-900 text-slate-100 p-4 rounded-xl text-xs font-mono overflow-x-auto">
               {mcpSnippet}
             </pre>
           </section>
 
-          {/* Editable Settings Form */}
-          <form onSubmit={handleSaveChanges} noValidate className="space-y-4 pt-6 border-t border-slate-200">
-            <h3 className="text-sm font-semibold text-slate-900">Client Settings & Scopes</h3>
+          {/* Editable Settings, Lifecycle & Safety Guardrails Form */}
+          <form onSubmit={handleSaveChanges} noValidate className="space-y-5 pt-6 border-t border-slate-200">
+            {/* Lifecycle & Guardrails Block */}
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-4">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {t('drawerLifecycleTitle')}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t('drawerLifecycleDesc')}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-client-status"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  {t('drawerStatusLabel')}
+                </label>
+                <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg">
+                  {(
+                    [
+                      { id: 'active', label: t('clientStatusActive') },
+                      { id: 'paused', label: t('clientStatusPaused') },
+                      { id: 'quarantined', label: t('clientStatusQuarantined') },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`client-status-option-${item.id}`}
+                      onClick={() => setLifecycleStatus(item.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        lifecycleStatus === item.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="client-readonly-toggle"
+                  checked={readOnlyMode}
+                  onChange={(e) => setReadOnlyMode(e.target.checked)}
+                  className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-600"
+                />
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-slate-900">
+                    {t('drawerReadOnlyLabel')}
+                  </div>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    {t('drawerReadOnlyDesc')}
+                  </p>
+                </div>
+              </label>
+
+              <div className="space-y-2">
+                <div>
+                  <span className="block text-xs font-semibold text-slate-900">
+                    {t('drawerAllowlistLabel')}
+                  </span>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t('drawerAllowlistDesc')}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {allToolOptions.map((toolName) => (
+                    <label
+                      key={toolName}
+                      className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-xs font-mono text-slate-700"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={allowedTools.includes(toolName)}
+                        onChange={() => toggleAllowedTool(toolName)}
+                        className="rounded text-indigo-600 focus:ring-indigo-600"
+                      />
+                      <span dir="ltr" className="truncate">{toolName}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={customToolName}
+                    onChange={(e) => setCustomToolName(e.target.value)}
+                    placeholder={t('drawerAllowlistCustomPlaceholder')}
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomTool}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {t('drawerAllowlistAddBtn')}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <h3 className="text-sm font-semibold text-slate-900">{t('drawerSettingsTitle')}</h3>
 
             <div>
               <label htmlFor="edit-client-name" className="block text-xs font-medium text-slate-700 mb-1">
-                Client Name
+                {t('drawerNameLabel')}
               </label>
               <input
                 id="edit-client-name"
@@ -705,7 +854,7 @@ export default function ClientDetailDrawer({
 
             <div>
               <label htmlFor="edit-client-desc" className="block text-xs font-medium text-slate-700 mb-1">
-                Description
+                {t('drawerDescLabel')}
               </label>
               <textarea
                 id="edit-client-desc"
@@ -718,7 +867,7 @@ export default function ClientDetailDrawer({
 
             <div>
               <label htmlFor="edit-client-redirects" className="block text-xs font-medium text-slate-700 mb-1">
-                Redirect URIs (one per line)
+                {t('drawerRedirectsLabel')}
               </label>
               <textarea
                 id="edit-client-redirects"
@@ -735,7 +884,7 @@ export default function ClientDetailDrawer({
 
             <div>
               <span className="block text-xs font-medium text-slate-700 mb-2">
-                Authorized Scopes
+                {t('drawerScopesLabel')}
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {AVAILABLE_SCOPES.map((s) => (
@@ -749,7 +898,7 @@ export default function ClientDetailDrawer({
                       onChange={() => toggleScope(s.id)}
                       className="rounded text-indigo-600 focus:ring-indigo-600"
                     />
-                    <span>{s.label}</span>
+                    <span dir="ltr">{s.label}</span>
                   </label>
                 ))}
               </div>
@@ -764,7 +913,7 @@ export default function ClientDetailDrawer({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Revoke Client
+                  {t('drawerRevokeClient')}
                 </button>
               ) : (
                 <div className="flex items-center gap-2">
@@ -774,14 +923,14 @@ export default function ClientDetailDrawer({
                     disabled={revoking}
                     className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium cursor-pointer"
                   >
-                    {revoking ? 'Revoking...' : 'Confirm Revoke'}
+                    {revoking ? t('revoking') : t('drawerConfirmRevoke')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmRevoke(false)}
                     className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
                   >
-                    Keep
+                    {t('drawerKeepBtn')}
                   </button>
                 </div>
               )}
@@ -789,9 +938,10 @@ export default function ClientDetailDrawer({
               <button
                 type="submit"
                 disabled={saving}
+                data-testid="save-client-changes-btn"
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
               >
-                {saving ? 'Saving...' : 'Save Changes'}
+                {saving ? t('drawerSavingBtn') : t('drawerSaveBtn')}
               </button>
             </div>
           </form>

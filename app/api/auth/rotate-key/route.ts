@@ -25,6 +25,16 @@ export async function POST(req: NextRequest) {
 
     const result = oauthStore.rotateApprovalKey(currentKey, newKey);
     if (!result.ok) {
+      if (result.locked) {
+        return NextResponse.json(
+          {
+            error: 'too_many_requests',
+            error_description: result.error || 'Too many failed key attempts.',
+            retryAfterSeconds: result.retryAfterSeconds,
+          },
+          { status: 429, headers: { 'Retry-After': String(result.retryAfterSeconds ?? 900) } }
+        );
+      }
       return NextResponse.json(
         {
           error: 'invalid_key',

@@ -1,3 +1,5 @@
+export type ClientLifecycleStatus = 'active' | 'paused' | 'quarantined';
+
 export interface OAuthClient {
   id: string;
   clientId: string;
@@ -9,6 +11,9 @@ export interface OAuthClient {
   scopes: string[];
   isTrusted: boolean;
   createdAt: string;
+  status?: ClientLifecycleStatus;
+  readOnlyMode?: boolean;
+  allowedTools?: string[];
 }
 
 export interface OAuthToken {
@@ -74,4 +79,46 @@ export interface AuditLog {
   endpoint: string;
   status: 'success' | 'unauthorized' | 'error';
   details: string;
+}
+
+export interface WebhookConfig {
+  url: string;
+  onDenied: boolean;
+  onDeploy: boolean;
+}
+
+export interface GatewaySecuritySettings {
+  accessTokenTtlSeconds: number;
+  refreshTokenTtlSeconds: number;
+  quarantineDynamicClients: boolean;
+  webhookUrl: string;
+  webhookOnDenied: boolean;
+  webhookOnDeploy: boolean;
+}
+
+export interface ClientUsageStat {
+  id: string;
+  clientId: string;
+  clientName: string;
+  status: ClientLifecycleStatus;
+  isTrusted: boolean;
+  readOnlyMode: boolean;
+  totalEvents: number;
+  successCount: number;
+  deniedCount: number;
+  errorCount: number;
+  activeTokens: number;
+  lastEventAt: string | null;
+}
+
+export interface UpstreamHealthResult {
+  configured: boolean;
+  status: 'healthy' | 'degraded' | 'unreachable' | 'unconfigured';
+  checkedAt: string;
+  latencyMs: number | null;
+  apiReachable: boolean;
+  mcpReachable: boolean;
+  apiStatus?: number;
+  mcpStatus?: number;
+  message: string;
 }

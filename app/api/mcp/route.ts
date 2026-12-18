@@ -5,6 +5,7 @@ import { parseMcpResponseBody } from '@/lib/mcp-server';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import { getCanonicalMcpResource, hasMcpAudience } from '@/lib/oauth-crypto';
 import { evaluateMcpScope } from '@/lib/scope-policy';
+import { evaluateClientLifecycle, evaluateClientMcpGuardrail } from '@/lib/security-policy';
 
 function recordMcpAudit(
   clientName: string,
@@ -17,7 +18,7 @@ function recordMcpAudit(
     timestamp: new Date().toISOString(),
     clientName,
     action,
-    endpoint: '/mcp',
+    endpoint: '/server/mcp',
     status,
     details,
   });
@@ -25,7 +26,7 @@ function recordMcpAudit(
 
 function unauthorizedMcpResponse(req: NextRequest, message: string) {
   const resource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
-  const metadataUrl = new URL('/.well-known/oauth-protected-resource/mcp', new URL(resource).origin);
+  const metadataUrl = new URL('/.well-known/oauth-protected-resource/server/mcp', new URL(resource).origin);
   return NextResponse.json(
     {
       jsonrpc: '2.0',
@@ -107,6 +108,29 @@ export async function POST(req: NextRequest) {
       ? (parsedBody.params as Record<string, unknown>)
       : undefined;
   const toolName = rpcMethod === 'tools/call' && typeof rpcParams?.name === 'string' ? rpcParams.name : undefined;
+
+  const clientRecord = oauthStore.getClientByClientId(tokenRecord.clientId);
+  const guardrailDecision = evaluateClientMcpGuardrail(clientRecord, rpcMethod, toolName);
+  if (!guardrailDecision.allowed) {
+    const actionLabel = toolName ? `MCP ${rpcMethod} (${toolName})` : `MCP ${rpcMethod || 'request'}`;
+    recordMcpAudit(
+      tokenRecord.clientName,
+      `${actionLabel} Guardrail Blocked`,
+      'unauthorized',
+      guardrailDecision.reason || 'Blocked by client guardrail policy.'
+    );
+    return NextResponse.json(
+      {
+        jsonrpc: '2.0',
+        error: {
+          code: -32003,
+          message: guardrailDecision.reason || 'Blocked by client guardrail policy.',
+        },
+        id: parsedBody?.id ?? null,
+      },
+      { status: 403 }
+    );
+  }
 
   const scopeDecision = evaluateMcpScope(rpcMethod, toolName, tokenRecord.scopes);
   if (!scopeDecision.allowed) {
@@ -239,6 +263,15 @@ export async function DELETE(req: NextRequest) {
     return unauthorizedMcpResponse(req, 'Access token audience does not match this MCP resource server.');
   }
 
+  const clientRecord = oauthStore.getClientByClientId(tokenRecord.clientId);
+  const lifecycle = evaluateClientLifecycle(clientRecord);
+  if (!lifecycle.allowed) {
+    return NextResponse.json(
+      { error: lifecycle.code || 'access_denied', error_description: lifecycle.reason },
+      { status: 403 }
+    );
+  }
+
   const endpoints = resolveUpstreamEndpoints(upstream.targetUrl, upstream.targetType);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${upstream.apiToken}`,
@@ -268,25 +301,24 @@ export async function GET() {
   const config = oauthStore.getUpstreamConfigPublic();
   const endpoints = resolveUpstreamEndpoints(config.targetUrl, config.targetType);
   return NextResponse.json({
-    name: 'Coolify OAuth2-Only Gateway (Real /api + Real /mcp Proxy)',
+    name: 'Coolify OAuth2-Only Gateway (Real /server/api + Real /server/mcp Proxy)',
     configured: config.configured,
     oauth2Only: true,
     upstreamUrl: config.targetUrl,
     apiProxy: {
-      gatewayPath: '/api/v1/{path}',
-      gatewayAlias: '/api/gateway/{path}',
-      upstreamBase: endpoints.apiRootUrl || null,
+      gatewayPath: '/server/api/{path}',
+      upstreamBase: endpoints.apiBaseUrl || null,
+      upstreamRoot: endpoints.apiRootUrl || null,
     },
     mcpProxy: {
-      gatewayPath: '/mcp',
-      gatewayAlias: '/api/mcp',
+      gatewayPath: '/server/mcp',
+      legacyAlias: '/mcp',
       upstreamMcp: endpoints.mcpUrl || null,
     },
     endpoints: {
-      mcp: '/mcp',
-      mcpAlias: '/api/mcp',
-      restApi: '/api/v1/{path}',
-      restGatewayAlias: '/api/gateway/{path}',
+      mcp: '/server/mcp',
+      mcpLegacy: '/mcp',
+      restApi: '/server/api/{path}',
       oauthAuthorize: '/oauth/authorize',
       oauthToken: '/api/oauth/token',
       oauthIntrospect: '/api/oauth/introspect',

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { extractBearerToken } from '@/lib/gateway-utils';
+import { summarizeClientUsage } from '@/lib/security-policy';
 
 export async function GET(req: NextRequest) {
   const adminToken = extractBearerToken(req.headers.get('authorization'));
@@ -11,7 +12,8 @@ export async function GET(req: NextRequest) {
   const clientId = req.nextUrl.searchParams.get('clientId')?.trim() || '';
   const statusFilter = req.nextUrl.searchParams.get('status')?.trim() || 'all';
 
-  let logs = oauthStore.getAuditLogs();
+  const allLogs = oauthStore.getAuditLogs();
+  let logs = allLogs;
   if (clientId) {
     const client = oauthStore.getClientByClientId(clientId);
     logs = logs.filter(
@@ -25,9 +27,15 @@ export async function GET(req: NextRequest) {
   }
 
   const activeTokens = oauthStore.getActiveTokens(clientId || undefined);
+  const usageStats = summarizeClientUsage(
+    oauthStore.getClients(),
+    allLogs,
+    oauthStore.getActiveTokens()
+  );
 
   return NextResponse.json({
     logs,
     activeTokens,
+    usageStats,
   });
 }

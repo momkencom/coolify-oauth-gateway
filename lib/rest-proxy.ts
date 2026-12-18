@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import { evaluateRestScope } from '@/lib/scope-policy';
+import { evaluateClientRestGuardrail } from '@/lib/security-policy';
 
 function recordProxyAudit(
   clientName: string,
@@ -25,9 +26,11 @@ function recordProxyAudit(
 export async function proxyCoolifyRestRequest(
   req: NextRequest,
   pathSegments: string[],
-  mode: 'api_root' | 'gateway_alias'
+  mode: 'server_api' | 'api_root' | 'gateway_alias' = 'server_api'
 ) {
-  const gatewayPath = `/api/${pathSegments.join('/')}`;
+  const cleanSegments = (pathSegments || []).filter(Boolean);
+  const gatewayPath =
+    cleanSegments.length > 0 ? `/server/api/${cleanSegments.join('/')}` : '/server/api';
   const upstream = oauthStore.getUpstreamConfigInternal();
   if (!upstream) {
     return NextResponse.json(
@@ -87,6 +90,25 @@ export async function proxyCoolifyRestRequest(
     );
   }
 
+  const clientRecord = oauthStore.getClientByClientId(tokenRecord.clientId);
+  const guardrailDecision = evaluateClientRestGuardrail(clientRecord, req.method);
+  if (!guardrailDecision.allowed) {
+    recordProxyAudit(
+      tokenRecord.clientName,
+      `REST ${req.method} Blocked`,
+      gatewayPath,
+      'unauthorized',
+      guardrailDecision.reason || 'Blocked by client guardrail policy.'
+    );
+    return NextResponse.json(
+      {
+        error: guardrailDecision.code || 'access_denied',
+        error_description: guardrailDecision.reason || 'Client is blocked by gateway security policy.',
+      },
+      { status: 403 }
+    );
+  }
+
   const scopeDecision = evaluateRestScope(req.method, pathSegments, tokenRecord.scopes);
   if (!scopeDecision.allowed) {
     recordProxyAudit(
@@ -111,13 +133,15 @@ export async function proxyCoolifyRestRequest(
     );
   }
 
-  const subPath = pathSegments.map(encodeURIComponent).join('/');
+  const subPath = cleanSegments.map(encodeURIComponent).join('/');
   const search = req.nextUrl.search || '';
   const endpoints = resolveUpstreamEndpoints(upstream.targetUrl, upstream.targetType);
 
   let targetBase: string;
   if (mode === 'api_root') {
     targetBase = endpoints.apiRootUrl;
+  } else if (mode === 'server_api') {
+    targetBase = /^v\d+(\/|$)/i.test(subPath) ? endpoints.apiRootUrl : endpoints.apiBaseUrl;
   } else {
     targetBase = /^v\d+\//i.test(subPath) ? endpoints.apiRootUrl : endpoints.apiBaseUrl;
   }

@@ -19,6 +19,15 @@ export interface UpstreamConfigPublic {
   maskedToken: string | null;
   oauth2Only: boolean;
   updatedAt: string | null;
+  securitySettings?: {
+    accessTokenTtlSeconds: number;
+    refreshTokenTtlSeconds: number;
+    quarantineDynamicClients: boolean;
+    webhookConfigured: boolean;
+    webhookUrl: string;
+    webhookOnDenied: boolean;
+    webhookOnDeploy: boolean;
+  };
 }
 
 export interface ResolvedUpstreamEndpoints {

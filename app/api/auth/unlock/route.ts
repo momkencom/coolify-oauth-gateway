@@ -21,9 +21,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!oauthStore.verifyApprovalKey(approvalKey)) {
+    const check = oauthStore.verifyApprovalKeyWithLockout(approvalKey, '/api/auth/unlock', 'Gateway Admin');
+    if (check.locked) {
       return NextResponse.json(
-        { error: 'unauthorized', error_description: 'Invalid 8-digit approval access key.' },
+        {
+          error: 'too_many_requests',
+          error_description: `Too many failed approval key attempts. Try again in ${check.retryAfterSeconds} seconds.`,
+          retryAfterSeconds: check.retryAfterSeconds,
+        },
+        { status: 429, headers: { 'Retry-After': String(check.retryAfterSeconds) } }
+      );
+    }
+
+    if (!check.ok) {
+      return NextResponse.json(
+        {
+          error: 'unauthorized',
+          error_description: `Invalid 8-digit approval access key (${check.attemptsRemaining} attempts remaining before temporary lockout).`,
+          attemptsRemaining: check.attemptsRemaining,
+        },
         { status: 401 }
       );
     }

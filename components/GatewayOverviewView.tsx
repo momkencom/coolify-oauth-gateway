@@ -16,16 +16,19 @@ import {
   ShieldAlert,
   AlertCircle,
 } from 'lucide-react';
-import { AuditLog } from '@/types/coolify';
+import { AuditLog, ClientUsageStat } from '@/types/coolify';
 import { resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import { formatUtcTimestamp } from '@/lib/client-utils';
 import { useGatewayConsole } from './EnterpriseConsoleShell';
 import { useI18n } from './I18nProvider';
+import UpstreamHealthBanner from './UpstreamHealthBanner';
 
 export default function GatewayOverviewView() {
   const { gatewayConfig, adminToken, origin, clients } = useGatewayConsole();
   const { t, isRtl } = useI18n();
   const [recentLogs, setRecentLogs] = useState<AuditLog[]>([]);
+  const [totalEventsCount, setTotalEventsCount] = useState<number>(0);
+  const [usageStats, setUsageStats] = useState<ClientUsageStat[]>([]);
   const [activeSessionsCount, setActiveSessionsCount] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -39,9 +42,14 @@ export default function GatewayOverviewView() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) {
-          setRecentLogs(Array.isArray(data.logs) ? data.logs.slice(0, 5) : []);
+          const allLogs = Array.isArray(data.logs) ? data.logs : [];
+          setRecentLogs(allLogs.slice(0, 5));
+          setTotalEventsCount(allLogs.length);
           if (Array.isArray(data.activeTokens)) {
             setActiveSessionsCount(data.activeTokens.length);
+          }
+          if (Array.isArray(data.usageStats)) {
+            setUsageStats(data.usageStats);
           }
         }
       })
@@ -71,13 +79,13 @@ export default function GatewayOverviewView() {
     {
       id: 'rest',
       label: 'REST API Proxy',
-      value: `${origin}/api/v1/*`,
-      target: resolvedEndpoints.apiRootUrl ? `${resolvedEndpoints.apiRootUrl}/*` : '',
+      value: `${origin}/server/api/*`,
+      target: resolvedEndpoints.apiBaseUrl ? `${resolvedEndpoints.apiBaseUrl}/*` : '',
     },
     {
       id: 'mcp',
       label: 'MCP Server Endpoint',
-      value: `${origin}/mcp`,
+      value: `${origin}/server/mcp`,
       target: resolvedEndpoints.mcpUrl || '',
     },
     {
@@ -126,6 +134,8 @@ export default function GatewayOverviewView() {
     },
   ];
 
+  const maxUsageEvents = Math.max(1, ...usageStats.map((u) => u.totalEvents));
+
   return (
     <div className="space-y-8" data-testid="gateway-overview-view">
       {/* Page Intro */}
@@ -137,6 +147,9 @@ export default function GatewayOverviewView() {
           {t('overviewSubheading')}
         </p>
       </div>
+
+      {/* Real-Time Upstream Health Banner */}
+      <UpstreamHealthBanner adminToken={adminToken} />
 
       {/* KPI Metric Strip */}
       <section
@@ -167,7 +180,7 @@ export default function GatewayOverviewView() {
         <div className="bg-white p-5">
           <div className="text-xs font-medium text-slate-500">{t('kpiAuditEvents')}</div>
           <div className="mt-1.5 text-2xl font-bold text-slate-900 font-mono tabular-nums">
-            {recentLogs.length}
+            {totalEventsCount}
           </div>
         </div>
       </section>
@@ -268,6 +281,94 @@ export default function GatewayOverviewView() {
           )}
         </section>
       </div>
+
+      {/* Client Usage Breakdown */}
+      <section
+        aria-label={t('usageBreakdownTitle')}
+        data-testid="client-usage-breakdown"
+        className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      >
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">{t('usageBreakdownTitle')}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">{t('usageBreakdownDesc')}</p>
+          </div>
+          <Link
+            href="/clients"
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-700 whitespace-nowrap shrink-0"
+          >
+            {t('navClients')}
+          </Link>
+        </div>
+
+        {usageStats.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-500">{t('usageNoData')}</div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {usageStats.slice(0, 6).map((stat) => {
+              const barWidth = Math.max(
+                stat.totalEvents > 0 ? 6 : 0,
+                Math.round((stat.totalEvents / maxUsageEvents) * 100)
+              );
+              const statusLabel =
+                stat.status === 'paused'
+                  ? t('clientStatusPaused')
+                  : stat.status === 'quarantined'
+                  ? t('clientStatusQuarantined')
+                  : t('clientStatusActive');
+
+              return (
+                <div key={stat.id} className="px-6 py-4 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="text-sm font-semibold text-slate-900 truncate">
+                        {stat.clientName}
+                      </span>
+                      <span
+                        className={`text-[11px] font-medium ${
+                          stat.status === 'active'
+                            ? 'text-emerald-700'
+                            : stat.status === 'paused'
+                            ? 'text-amber-700'
+                            : 'text-red-700'
+                        }`}
+                      >
+                        {statusLabel}
+                      </span>
+                      {stat.readOnlyMode && (
+                        <span className="text-[11px] font-medium text-indigo-700">
+                          · {t('readOnlyBadge')}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums text-slate-600 shrink-0">
+                      <span>
+                        {stat.totalEvents} {t('usageCallsLabel')}
+                      </span>
+                      <span className={stat.deniedCount > 0 ? 'text-amber-700 font-semibold' : ''}>
+                        {stat.deniedCount} {t('usageDenialsLabel')}
+                      </span>
+                      <span>
+                        {stat.activeTokens} {t('usageTokensLabel')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        stat.deniedCount > stat.successCount ? 'bg-amber-500' : 'bg-indigo-600'
+                      }`}
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Quick Navigation Modules */}
       <section className="space-y-4">

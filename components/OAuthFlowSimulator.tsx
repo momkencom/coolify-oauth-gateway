@@ -19,6 +19,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { ClientWithTokenCount } from './RegisterClientModal';
+import { useI18n } from './I18nProvider';
 import { generatePkcePair } from '@/lib/mcp-tester-utils';
 import {
   TokenAuthMethod,
@@ -93,6 +94,7 @@ export default function OAuthFlowSimulator({
   onTokensChanged,
   onRegisterClient,
 }: OAuthFlowSimulatorProps) {
+  const { t, locale, dir } = useI18n();
   const firstClient = clients[0] ?? null;
 
   const [selectedClientId, setSelectedClientId] = useState<string>(firstClient?.clientId ?? '');
@@ -102,7 +104,7 @@ export default function OAuthFlowSimulator({
   const [selectedScopes, setSelectedScopes] = useState<string[]>(
     firstClient?.scopes ?? ['coolify:read', 'mcp:execute']
   );
-  const [resourceUri, setResourceUri] = useState<string>(`${origin}/mcp`);
+  const [resourceUri, setResourceUri] = useState<string>(`${origin}/server/mcp`);
   const [resourceEditedByUser, setResourceEditedByUser] = useState<boolean>(false);
   const [canonicalResource, setCanonicalResource] = useState<string>('');
   const [authMethod, setAuthMethod] = useState<TokenAuthMethod>(
@@ -281,7 +283,7 @@ export default function OAuthFlowSimulator({
     try {
       const [asRes, prRes] = await Promise.all([
         fetch('/.well-known/oauth-authorization-server', { cache: 'no-store' }),
-        fetch('/.well-known/oauth-protected-resource/mcp', { cache: 'no-store' }),
+        fetch('/.well-known/oauth-protected-resource/server/mcp', { cache: 'no-store' }),
       ]);
 
       const asText = await asRes.text();
@@ -309,7 +311,7 @@ export default function OAuthFlowSimulator({
       appendTrace({
         step: '1. OAuth2 Discovery',
         method: 'GET',
-        url: '/.well-known/oauth-authorization-server + /oauth-protected-resource/mcp',
+        url: '/.well-known/oauth-authorization-server + /oauth-protected-resource/server/mcp',
         status: asRes.ok && prRes.ok ? 200 : asRes.ok ? prRes.status : asRes.status,
         ok: asRes.ok && prRes.ok,
         latencyMs,
@@ -328,7 +330,7 @@ export default function OAuthFlowSimulator({
 
       const pkce = await generatePkcePair();
       const nextState = generateOAuthState();
-      const discoveredResource = prJson.resource || `${origin}/mcp`;
+      const discoveredResource = prJson.resource || `${origin}/server/mcp`;
       const effectiveResource =
         resourceEditedByUser && resourceUri.trim() ? resourceUri.trim() : discoveredResource;
 
@@ -828,7 +830,7 @@ export default function OAuthFlowSimulator({
   const runMcpVerify = async (options?: { tokenOverride?: string; unauthenticated?: boolean }) => {
     const tokenToUse = options?.unauthenticated ? '' : (options?.tokenOverride ?? accessToken).trim();
     if (!options?.unauthenticated && !tokenToUse) {
-      setFlowError('Exchange or paste an access token before testing /mcp.');
+      setFlowError('Exchange or paste an access token before testing /server/mcp.');
       return;
     }
 
@@ -861,7 +863,7 @@ export default function OAuthFlowSimulator({
     }
 
     try {
-      const res = await fetch('/mcp', {
+      const res = await fetch('/server/mcp', {
         method: 'POST',
         headers,
         body: rpcBody,
@@ -886,7 +888,7 @@ export default function OAuthFlowSimulator({
       appendTrace({
         step: options?.unauthenticated ? '5. MCP Unauthenticated Check' : '5. MCP Resource Verify',
         method: 'POST',
-        url: '/mcp',
+        url: '/server/mcp',
         status: res.status,
         ok,
         latencyMs,
@@ -917,7 +919,7 @@ export default function OAuthFlowSimulator({
         );
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed reaching /mcp.';
+      const message = error instanceof Error ? error.message : 'Failed reaching /server/mcp.';
       updateStage('resource', 'fail', message);
       setFlowError(message);
     } finally {
@@ -981,9 +983,18 @@ export default function OAuthFlowSimulator({
         })
       : '';
 
+  const stageLabelMap: Record<StageId, string> = {
+    discovery: t('simStep1Title'),
+    authorize: t('simStep2Title'),
+    token: t('simStep3Title'),
+    lifecycle: t('simStep4Title'),
+    resource: t('simStep5Title'),
+  };
+
   if (clients.length === 0) {
     return (
       <section
+        dir={dir}
         data-testid="oauth-flow-simulator-empty"
         className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4"
       >
@@ -992,10 +1003,10 @@ export default function OAuthFlowSimulator({
         </div>
         <div className="space-y-1 max-w-md mx-auto">
           <h2 className="text-base font-semibold text-slate-900">
-            Register an OAuth2 client to start simulating
+            {t('simNoClientsTitle')}
           </h2>
           <p className="text-sm text-slate-600">
-            Create an OAuth2 client (ChatGPT, Claude Desktop, Cursor, or a custom client) to test live authorization codes, PKCE S256 verification, token rotation, and revocation.
+            {t('simNoClientsDesc')}
           </p>
         </div>
         {onRegisterClient && (
@@ -1006,7 +1017,7 @@ export default function OAuthFlowSimulator({
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              Register OAuth2 Client
+              {t('registerClientCta')}
             </button>
           </div>
         )}
@@ -1015,16 +1026,15 @@ export default function OAuthFlowSimulator({
   }
 
   return (
-    <div className="space-y-6" data-testid="oauth-flow-simulator">
+    <div dir={dir} className="space-y-6" data-testid="oauth-flow-simulator">
       {/* Heading & Primary Flow Controls */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="max-w-3xl space-y-2">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
-            OAuth2 End-to-End Flow Simulator
+            {t('simulatorHeading')}
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            Execute live RFC 8414 discovery, PKCE S256 authorization, token exchange, refresh rotation, introspection, revocation, and{' '}
-            <code className="font-mono text-slate-900">/mcp</code> bearer verification against the gateway endpoints.
+            {t('simulatorSubheading')}
           </p>
         </div>
 
@@ -1036,7 +1046,7 @@ export default function OAuthFlowSimulator({
             className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             <RotateCcw className="w-4 h-4" />
-            Reset
+            {t('simReset')}
           </button>
 
           <button
@@ -1047,14 +1057,14 @@ export default function OAuthFlowSimulator({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <Play className="w-4 h-4" />
-            {runningFullFlow ? 'Running OAuth2 Flow...' : 'Run Full End-to-End Flow'}
+            {runningFullFlow ? t('simRunningFull') : t('simRunFull')}
           </button>
         </div>
       </div>
 
       {/* Simulation Configuration Surface */}
       <section
-        aria-label="OAuth2 simulation parameters"
+        aria-label={t('simulatorHeading')}
         className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
       >
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1063,7 +1073,7 @@ export default function OAuthFlowSimulator({
               htmlFor="sim-client-select"
               className="block text-xs font-medium text-slate-700 mb-1.5"
             >
-              OAuth2 Client
+              {t('simClientLabel')}
             </label>
             <select
               id="sim-client-select"
@@ -1084,10 +1094,11 @@ export default function OAuthFlowSimulator({
               htmlFor="sim-redirect-select"
               className="block text-xs font-medium text-slate-700 mb-1.5"
             >
-              Redirect URI
+              {t('simRedirectLabel')}
             </label>
             <select
               id="sim-redirect-select"
+              dir="ltr"
               value={effectiveRedirectUri}
               onChange={(e) => setSelectedRedirectUri(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
@@ -1106,7 +1117,7 @@ export default function OAuthFlowSimulator({
                 htmlFor="sim-resource-input"
                 className="block text-xs font-medium text-slate-700"
               >
-                Resource Indicator (RFC 8707)
+                {t('simResourceLabel')}
               </label>
               {canonicalResource && resourceUri !== canonicalResource && (
                 <button
@@ -1117,19 +1128,20 @@ export default function OAuthFlowSimulator({
                   }}
                   className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer whitespace-nowrap"
                 >
-                  Use Canonical
+                  {t('simUseCanonical')}
                 </button>
               )}
             </div>
             <input
               id="sim-resource-input"
               type="text"
+              dir="ltr"
               value={resourceUri}
               onChange={(e) => {
                 setResourceUri(e.target.value);
                 setResourceEditedByUser(true);
               }}
-              placeholder={`${origin}/mcp`}
+              placeholder={`${origin}/server/mcp`}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             />
           </div>
@@ -1139,10 +1151,11 @@ export default function OAuthFlowSimulator({
               htmlFor="sim-auth-method-select"
               className="block text-xs font-medium text-slate-700 mb-1.5"
             >
-              Token Endpoint Auth Method
+              {t('simAuthMethodLabel')}
             </label>
             <select
               id="sim-auth-method-select"
+              dir="ltr"
               value={authMethod}
               onChange={(e) => setAuthMethod(e.target.value as TokenAuthMethod)}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
@@ -1162,7 +1175,7 @@ export default function OAuthFlowSimulator({
 
         <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-medium text-slate-700">Requested Scopes:</span>
+            <span className="font-medium text-slate-700">{t('simRequestedScopes')}:</span>
             {(effectiveClient?.scopes ?? []).map((scope) => (
               <label
                 key={scope}
@@ -1174,7 +1187,7 @@ export default function OAuthFlowSimulator({
                   onChange={() => toggleScope(scope)}
                   className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
                 />
-                <code className="font-mono text-slate-900">{scope}</code>
+                <code dir="ltr" className="font-mono text-slate-900">{scope}</code>
               </label>
             ))}
           </div>
@@ -1185,7 +1198,7 @@ export default function OAuthFlowSimulator({
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer self-start sm:self-auto whitespace-nowrap shrink-0"
           >
             {showSecrets ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            {showSecrets ? 'Hide Token Values' : 'Reveal Token Values'}
+            {showSecrets ? t('simHideSecrets') : t('simRevealSecrets')}
           </button>
         </div>
 
@@ -1199,15 +1212,15 @@ export default function OAuthFlowSimulator({
 
       {/* 5-Stage Progress Strip */}
       <section
-        aria-label="OAuth2 simulation stages"
-        className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200"
+        aria-label={t('simulatorHeading')}
+        className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x rtl:divide-x-reverse divide-slate-200"
       >
         {stages.map((stage) => (
           <div key={stage.id} className="p-4 space-y-1">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-slate-500 truncate">{stage.label}</span>
+              <span className="font-medium text-slate-500 truncate">{stageLabelMap[stage.id]}</span>
               {stage.latencyMs !== undefined && (
-                <span className="font-mono tabular-nums text-slate-400 shrink-0">
+                <span className="font-mono tabular-nums text-slate-400 shrink-0" dir="ltr">
                   {stage.latencyMs}ms
                 </span>
               )}
@@ -1226,7 +1239,9 @@ export default function OAuthFlowSimulator({
                 </>
               )}
               {stage.status === 'idle' && (
-                <span className="text-slate-500 font-normal truncate">{stage.detail}</span>
+                <span className="text-slate-500 font-normal truncate">
+                  {locale === 'ar' ? 'في انتظار التشغيل' : stage.detail}
+                </span>
               )}
             </div>
           </div>
@@ -1237,7 +1252,7 @@ export default function OAuthFlowSimulator({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Step-by-Step Interactive Controls */}
         <section
-          aria-label="Step-by-step OAuth2 flow controls"
+          aria-label={t('simulatorHeading')}
           className="lg:col-span-5 bg-white border border-slate-200 rounded-xl divide-y divide-slate-200"
         >
           {/* Step 1: Discovery & PKCE */}
@@ -1245,10 +1260,10 @@ export default function OAuthFlowSimulator({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  1. Discovery & PKCE S256
+                  {t('simStep1Title')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Load RFC 8414 / 9728 metadata and generate state + PKCE challenge.
+                  {t('simStep1Desc')}
                 </p>
               </div>
               <button
@@ -1258,23 +1273,23 @@ export default function OAuthFlowSimulator({
                 disabled={runningFullFlow || busyAction !== null}
                 className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                {busyAction === 'discovery' ? 'Generating...' : 'Generate PKCE'}
+                {busyAction === 'discovery' ? t('simStep1Busy') : t('simStep1Btn')}
               </button>
             </div>
 
             {codeChallenge && (
               <div className="pt-2 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">Issuer</span>
-                  <code className="font-mono text-slate-900 truncate">{discoveryIssuer}</code>
+                  <span className="text-slate-500">{locale === 'ar' ? 'المُصدر' : 'Issuer'}</span>
+                  <code dir="ltr" className="font-mono text-slate-900 truncate">{discoveryIssuer}</code>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500">State</span>
-                  <code className="font-mono text-slate-900 truncate">{oauthState}</code>
+                  <code dir="ltr" className="font-mono text-slate-900 truncate">{oauthState}</code>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500">Challenge (S256)</span>
-                  <code className="font-mono text-slate-900 truncate max-w-[230px]">
+                  <code dir="ltr" className="font-mono text-slate-900 truncate max-w-[230px]">
                     {codeChallenge}
                   </code>
                 </div>
@@ -1290,7 +1305,7 @@ export default function OAuthFlowSimulator({
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      {copiedKey === 'auth_url' ? 'Copied Auth URL' : 'Copy Authorize URL'}
+                      {copiedKey === 'auth_url' ? t('simCopiedAuthUrl') : t('simCopyAuthUrl')}
                     </button>
                     <a
                       href={authorizeUrlPreview}
@@ -1298,7 +1313,7 @@ export default function OAuthFlowSimulator({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 font-medium"
                     >
-                      Open Consent UI
+                      {t('simOpenConsent')}
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
@@ -1311,10 +1326,10 @@ export default function OAuthFlowSimulator({
           <div className="p-5 space-y-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
-                2. User Authorization Consent
+                {t('simStep2Title')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Simulate approval or denial on <code className="font-mono">/api/oauth/authorize</code>.
+                {t('simStep2Desc')}
               </p>
             </div>
 
@@ -1327,7 +1342,7 @@ export default function OAuthFlowSimulator({
                   onChange={() => setApprovalMode('admin_session')}
                   className="text-indigo-600 focus:ring-indigo-600"
                 />
-                Use Active Admin Session
+                {t('simModeAdmin')}
               </label>
               <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
                 <input
@@ -1337,23 +1352,24 @@ export default function OAuthFlowSimulator({
                   onChange={() => setApprovalMode('approval_key')}
                   className="text-indigo-600 focus:ring-indigo-600"
                 />
-                Test 8-Digit Approval Key
+                {t('simModeKey')}
               </label>
             </div>
 
             {approvalMode === 'approval_key' && (
               <div>
                 <label htmlFor="sim-approval-key-input" className="sr-only">
-                  8-Digit Approval Key
+                  {t('simModeKey')}
                 </label>
                 <input
                   id="sim-approval-key-input"
                   type="password"
+                  dir="ltr"
                   inputMode="numeric"
                   maxLength={8}
                   value={approvalKeyInput}
                   onChange={(e) => setApprovalKeyInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  placeholder="Enter 8-digit approval key to test"
+                  placeholder={t('simKeyPlaceholder')}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
@@ -1368,7 +1384,7 @@ export default function OAuthFlowSimulator({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                {busyAction === 'approve' ? 'Authorizing...' : 'Approve & Issue Code'}
+                {busyAction === 'approve' ? t('simApprovingBtn') : t('simApproveBtn')}
               </button>
               <button
                 type="button"
@@ -1377,19 +1393,19 @@ export default function OAuthFlowSimulator({
                 disabled={runningFullFlow || busyAction !== null || !codeChallenge}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                {busyAction === 'deny' ? 'Denying...' : 'Simulate Deny'}
+                {busyAction === 'deny' ? t('simDenyingBtn') : t('simDenyBtn')}
               </button>
             </div>
 
             {lastRedirectTo && (
               <div className="pt-2 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">State Verification</span>
+                  <span className="text-slate-500">{t('simStateVerify')}</span>
                   <span className={redirectStateMatch ? 'text-emerald-700 font-medium' : 'text-red-700 font-medium'}>
-                    {redirectStateMatch ? 'Matched' : 'Mismatch'}
+                    {redirectStateMatch ? t('simMatched') : t('simMismatch')}
                   </span>
                 </div>
-                <div className="font-mono text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2 break-all">
+                <div dir="ltr" className="font-mono text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2 break-all">
                   {lastRedirectTo}
                 </div>
               </div>
@@ -1401,10 +1417,10 @@ export default function OAuthFlowSimulator({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  3. Token Exchange
+                  {t('simStep3Title')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Exchange code + PKCE verifier at <code className="font-mono">/api/oauth/token</code>.
+                  {t('simStep3Desc')}
                 </p>
               </div>
               <button
@@ -1415,34 +1431,36 @@ export default function OAuthFlowSimulator({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                {busyAction === 'exchange' ? 'Exchanging...' : 'Exchange Code'}
+                {busyAction === 'exchange' ? t('simExchangingBtn') : t('simExchangeBtn')}
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label htmlFor="sim-code-input" className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Authorization Code
+                  {t('simAuthCodeLabel')}
                 </label>
                 <input
                   id="sim-code-input"
                   type="text"
+                  dir="ltr"
                   value={authorizationCode}
                   onChange={(e) => setAuthorizationCode(e.target.value)}
-                  placeholder="Issued in Step 2"
+                  placeholder="code..."
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
               <div>
                 <label htmlFor="sim-verifier-input" className="block text-[11px] font-medium text-slate-600 mb-1">
-                  PKCE Code Verifier
+                  {t('simVerifierLabel')}
                 </label>
                 <input
                   id="sim-verifier-input"
                   type="text"
+                  dir="ltr"
                   value={codeVerifier}
                   onChange={(e) => setCodeVerifier(e.target.value)}
-                  placeholder="Generated in Step 1"
+                  placeholder="code_verifier..."
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
@@ -1451,15 +1469,15 @@ export default function OAuthFlowSimulator({
             {accessToken && (
               <div className="pt-2 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 shrink-0">Access Token</span>
+                  <span className="text-slate-500 shrink-0">{t('simAccessToken')}</span>
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <code className="font-mono text-slate-900 truncate max-w-[200px]">
+                    <code dir="ltr" className="font-mono text-slate-900 truncate max-w-[200px]">
                       {showSecrets ? accessToken : redactTokenValue(accessToken)}
                     </code>
                     <button
                       type="button"
                       onClick={() => handleCopy(accessToken, 'sim_at')}
-                      aria-label="Copy issued access token"
+                      aria-label={t('simAccessToken')}
                       className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"
                     >
                       {copiedKey === 'sim_at' ? (
@@ -1472,15 +1490,15 @@ export default function OAuthFlowSimulator({
                 </div>
                 {refreshToken && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500 shrink-0">Refresh Token</span>
+                    <span className="text-slate-500 shrink-0">{t('simRefreshToken')}</span>
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <code className="font-mono text-slate-900 truncate max-w-[200px]">
+                      <code dir="ltr" className="font-mono text-slate-900 truncate max-w-[200px]">
                         {showSecrets ? refreshToken : redactTokenValue(refreshToken)}
                       </code>
                       <button
                         type="button"
                         onClick={() => handleCopy(refreshToken, 'sim_rt')}
-                        aria-label="Copy issued refresh token"
+                        aria-label={t('simRefreshToken')}
                         className="p-1 text-slate-400 hover:text-indigo-600 cursor-pointer"
                       >
                         {copiedKey === 'sim_rt' ? (
@@ -1493,13 +1511,13 @@ export default function OAuthFlowSimulator({
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2 text-slate-500">
-                  <span>Granted Scope</span>
-                  <code className="font-mono text-slate-800 truncate">{tokenScope || '—'}</code>
+                  <span>{t('simGrantedScope')}</span>
+                  <code dir="ltr" className="font-mono text-slate-800 truncate">{tokenScope || '—'}</code>
                 </div>
                 {tokenExpiresIn !== null && (
                   <div className="flex items-center justify-between gap-2 text-slate-500">
-                    <span>Expires In</span>
-                    <span className="font-mono tabular-nums text-slate-800">{tokenExpiresIn}s</span>
+                    <span>{t('simExpiresIn')}</span>
+                    <span dir="ltr" className="font-mono tabular-nums text-slate-800">{tokenExpiresIn}s</span>
                   </div>
                 )}
               </div>
@@ -1510,10 +1528,10 @@ export default function OAuthFlowSimulator({
           <div className="p-5 space-y-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
-                4. Introspect, Refresh & Revoke
+                {t('simStep4Title')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Inspect token claims, rotate via <code className="font-mono">refresh_token</code>, or revoke access.
+                {t('simStep4Desc')}
               </p>
             </div>
 
@@ -1525,7 +1543,7 @@ export default function OAuthFlowSimulator({
                 disabled={runningFullFlow || busyAction !== null || !accessToken}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                {busyAction === 'introspect' ? 'Checking...' : 'Introspect Token'}
+                {busyAction === 'introspect' ? t('simIntrospectBusy') : t('simIntrospectBtn')}
               </button>
 
               <button
@@ -1536,7 +1554,7 @@ export default function OAuthFlowSimulator({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                {busyAction === 'refresh' ? 'Refreshing...' : 'Refresh Token'}
+                {busyAction === 'refresh' ? t('simRefreshBusy') : t('simRefreshBtn')}
               </button>
 
               <button
@@ -1547,29 +1565,29 @@ export default function OAuthFlowSimulator({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <Ban className="w-3.5 h-3.5" />
-                {busyAction === 'revoke' ? 'Revoking...' : 'Revoke Token'}
+                {busyAction === 'revoke' ? t('simRevokeBusy') : t('simRevokeBtn')}
               </button>
             </div>
 
             {introspection && (
               <div className="pt-2 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">Status</span>
+                  <span className="text-slate-500">{t('simStatusLabel')}</span>
                   <span className={introspection.active ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
-                    {introspection.active ? 'Active' : 'Inactive / Revoked'}
+                    {introspection.active ? t('simActiveStatus') : t('simRevokedStatus')}
                   </span>
                 </div>
                 {introspection.active && (
                   <>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500">Issued At</span>
-                      <span className="font-mono tabular-nums text-slate-700">
+                      <span className="text-slate-500">{t('simIssuedAt')}</span>
+                      <span dir="ltr" className="font-mono tabular-nums text-slate-700">
                         {formatUtcTimestamp(introspection.iat)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500">Expires At</span>
-                      <span className="font-mono tabular-nums text-slate-700">
+                      <span className="text-slate-500">{t('simExpiresAt')}</span>
+                      <span dir="ltr" className="font-mono tabular-nums text-slate-700">
                         {formatUtcTimestamp(introspection.exp)}
                       </span>
                     </div>
@@ -1583,10 +1601,10 @@ export default function OAuthFlowSimulator({
           <div className="p-5 space-y-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">
-                5. Live Gateway Verification
+                {t('simStep5Title')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Verify the issued Bearer token against <code className="font-mono">/mcp</code> and confirm unauthenticated requests return 401.
+                {t('simStep5Desc')}
               </p>
             </div>
 
@@ -1598,7 +1616,7 @@ export default function OAuthFlowSimulator({
                 disabled={runningFullFlow || busyAction !== null || !accessToken}
                 className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                {busyAction === 'mcp_verify' ? 'Verifying...' : 'Verify Bearer on /mcp'}
+                {busyAction === 'mcp_verify' ? t('simVerifyingMcpBtn') : t('simVerifyMcpBtn')}
               </button>
               <button
                 type="button"
@@ -1607,7 +1625,7 @@ export default function OAuthFlowSimulator({
                 disabled={runningFullFlow || busyAction !== null}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                {busyAction === 'mcp_unauth' ? 'Checking...' : 'Test Unauthenticated (401)'}
+                {busyAction === 'mcp_unauth' ? t('simTestingUnauthBtn') : t('simTestUnauthBtn')}
               </button>
             </div>
           </div>
@@ -1615,15 +1633,15 @@ export default function OAuthFlowSimulator({
 
         {/* Right Column: Live HTTP Wire Trace & Inspector */}
         <section
-          aria-label="HTTP wire trace inspector"
+          aria-label={t('simTraceTitle')}
           className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden"
         >
           <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-900">HTTP Wire Trace</span>
+              <span className="font-semibold text-slate-900">{t('simTraceTitle')}</span>
               <span className="text-slate-300" aria-hidden="true">·</span>
               <span className="text-slate-500 font-mono tabular-nums">
-                {traces.length} {traces.length === 1 ? 'request' : 'requests'}
+                {traces.length} {locale === 'ar' ? 'طلب' : traces.length === 1 ? 'request' : 'requests'}
               </span>
             </div>
 
@@ -1635,7 +1653,7 @@ export default function OAuthFlowSimulator({
                   onChange={(e) => setShowTraceSecrets(e.target.checked)}
                   className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
                 />
-                Show raw trace secrets
+                {t('simTraceShowSecrets')}
               </label>
 
               {traces.length > 0 && (
@@ -1647,7 +1665,7 @@ export default function OAuthFlowSimulator({
                   }}
                   className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
                 >
-                  Clear
+                  {t('simTraceClear')}
                 </button>
               )}
             </div>
@@ -1656,10 +1674,10 @@ export default function OAuthFlowSimulator({
           {traces.length === 0 ? (
             <div className="p-12 text-center space-y-2">
               <p className="text-sm font-medium text-slate-800">
-                No HTTP exchanges recorded yet
+                {t('simTraceEmptyTitle')}
               </p>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Click &ldquo;Run Full End-to-End Flow&rdquo; or trigger any individual step on the left to inspect live OAuth2 requests, PKCE verification, token payloads, and responses.
+                {t('simTraceEmptyDesc')}
               </p>
             </div>
           ) : (
@@ -1673,11 +1691,11 @@ export default function OAuthFlowSimulator({
                       key={trace.id}
                       type="button"
                       onClick={() => setActiveTraceId(trace.id)}
-                      className={`w-full text-left px-5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      className={`w-full text-start px-5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                         isSelected ? 'bg-indigo-50/60' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="min-w-0 flex items-center gap-2.5 text-xs">
+                      <div dir="ltr" className="min-w-0 flex items-center gap-2.5 text-xs">
                         <span
                           className={`font-mono font-semibold shrink-0 ${
                             trace.ok ? 'text-emerald-700' : 'text-red-700'
@@ -1688,7 +1706,7 @@ export default function OAuthFlowSimulator({
                         <span className="font-mono text-slate-500 shrink-0">{trace.method}</span>
                         <span className="font-medium text-slate-900 truncate">{trace.step}</span>
                       </div>
-                      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                      <div dir="ltr" className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
                         <span>{trace.latencyMs}ms</span>
                         <span aria-hidden="true">·</span>
                         <span>{trace.timestamp}</span>
@@ -1702,7 +1720,7 @@ export default function OAuthFlowSimulator({
               {activeTrace && (
                 <div className="p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div dir="ltr" className="flex items-center gap-2 min-w-0">
                       {activeTrace.ok ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                       ) : (
@@ -1713,7 +1731,7 @@ export default function OAuthFlowSimulator({
                       </span>
                       <code className="font-mono text-slate-700 truncate">{activeTrace.url}</code>
                     </div>
-                    <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                    <div dir="ltr" className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-500 shrink-0">
                       <span className={activeTrace.ok ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
                         HTTP {activeTrace.status}
                       </span>
@@ -1724,9 +1742,9 @@ export default function OAuthFlowSimulator({
 
                   <div className="space-y-2">
                     <div className="text-xs font-semibold text-slate-700">
-                      Request Headers & Payload
+                      {t('simReqHeaderBody')}
                     </div>
-                    <pre className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono whitespace-pre-wrap break-words overflow-x-auto max-h-44">
+                    <pre dir="ltr" className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono whitespace-pre-wrap break-words overflow-x-auto max-h-44">
                       {`${showTraceSecrets ? activeTrace.rawRequestHeaders : activeTrace.requestHeaders}\n\n${showTraceSecrets ? activeTrace.rawRequestBody : activeTrace.requestBody}`}
                     </pre>
                   </div>
@@ -1734,7 +1752,7 @@ export default function OAuthFlowSimulator({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-700">
-                        Response Body
+                        {t('simResBody')}
                       </span>
                       <button
                         type="button"
@@ -1751,10 +1769,10 @@ export default function OAuthFlowSimulator({
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
-                        {copiedKey === 'trace_res' ? 'Copied' : 'Copy Response'}
+                        {copiedKey === 'trace_res' ? t('copied') : t('simCopyRes')}
                       </button>
                     </div>
-                    <pre className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono whitespace-pre-wrap break-words overflow-x-auto max-h-72">
+                    <pre dir="ltr" className="bg-slate-900 text-slate-100 p-3.5 rounded-lg text-xs font-mono whitespace-pre-wrap break-words overflow-x-auto max-h-72">
                       {showTraceSecrets ? activeTrace.rawResponseBody : activeTrace.responseBody}
                     </pre>
                   </div>

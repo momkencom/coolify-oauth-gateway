@@ -64,6 +64,16 @@ export async function PATCH(
       );
     }
 
+    const status =
+      body.status === 'paused' || body.status === 'quarantined' || body.status === 'active'
+        ? body.status
+        : existing.status;
+    const readOnlyMode =
+      typeof body.readOnlyMode === 'boolean' ? body.readOnlyMode : existing.readOnlyMode;
+    const allowedTools: string[] | undefined = Array.isArray(body.allowedTools)
+      ? Array.from(new Set<string>(body.allowedTools.map((t: unknown) => String(t).trim()).filter(Boolean)))
+      : existing.allowedTools;
+
     const updated = oauthStore.updateClient(id, {
       name: name.trim(),
       description: description.trim(),
@@ -71,6 +81,9 @@ export async function PATCH(
       scopes,
       grants,
       isTrusted: typeof body.isTrusted === 'boolean' ? body.isTrusted : existing.isTrusted,
+      status,
+      readOnlyMode,
+      allowedTools,
     });
 
     if (updated) {
@@ -81,7 +94,7 @@ export async function PATCH(
         action: 'Client Updated',
         endpoint: `/api/clients/${id}`,
         status: 'success',
-        details: `Updated configuration for ${updated.clientId} (scopes: ${updated.scopes.join(' ')}).`,
+        details: `Updated configuration for ${updated.clientId} (status: ${updated.status}, readOnly: ${Boolean(updated.readOnlyMode)}, tools: ${updated.allowedTools?.length ? updated.allowedTools.join(',') : 'all'}).`,
       });
     }
 

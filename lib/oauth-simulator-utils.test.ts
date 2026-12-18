@@ -24,7 +24,7 @@ test('buildAuthorizationRequestUrl constructs RFC 6749 + PKCE + resource URL', (
     scope: 'coolify:read mcp:execute',
     state: 'state_abc',
     codeChallenge: 'challenge_xyz',
-    resource: 'https://gateway.example.com/mcp',
+    resource: 'https://gateway.example.com/server/mcp',
   });
 
   const parsed = new URL(url);
@@ -36,7 +36,7 @@ test('buildAuthorizationRequestUrl constructs RFC 6749 + PKCE + resource URL', (
   assert.equal(parsed.searchParams.get('state'), 'state_abc');
   assert.equal(parsed.searchParams.get('code_challenge'), 'challenge_xyz');
   assert.equal(parsed.searchParams.get('code_challenge_method'), 'S256');
-  assert.equal(parsed.searchParams.get('resource'), 'https://gateway.example.com/mcp');
+  assert.equal(parsed.searchParams.get('resource'), 'https://gateway.example.com/server/mcp');
 });
 
 test('parseAuthorizationRedirect extracts code, verifies state, and detects denials', () => {
@@ -75,7 +75,7 @@ test('buildTokenExchangeRequest supports client_secret_post, client_secret_basic
     code: 'code_1234567890',
     redirectUri: 'https://chatgpt.com/cb',
     codeVerifier: 'verifier_1234567890_abcdefghijklmnopqrstuvwxyz',
-    resource: 'http://localhost:3000/mcp',
+    resource: 'http://localhost:3000/server/mcp',
   });
   assert.equal(postSpec.headers.Authorization, undefined);
   assert.ok(postSpec.body.includes('client_secret=cs_super_secret_value'));
@@ -87,7 +87,7 @@ test('buildTokenExchangeRequest supports client_secret_post, client_secret_basic
     clientSecret: 'cs_super_secret_value',
     authMethod: 'client_secret_basic',
     refreshToken: 'rt_1234567890_abcdef',
-    resource: 'http://localhost:3000/mcp',
+    resource: 'http://localhost:3000/server/mcp',
   });
   assert.ok(basicSpec.headers.Authorization?.startsWith('Basic '));
   assert.ok(!basicSpec.body.includes('client_secret='));

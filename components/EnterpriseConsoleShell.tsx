@@ -94,16 +94,17 @@ export function useGatewayConsole(): GatewayConsoleContextValue {
 interface NavItem {
   href: string;
   labelKey: MessageKey;
+  shortLabelKey?: MessageKey;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { href: '/', labelKey: 'navOverview', icon: LayoutDashboard },
-  { href: '/clients', labelKey: 'navClients', icon: ShieldCheck },
-  { href: '/audit', labelKey: 'navAudit', icon: Activity },
-  { href: '/simulator', labelKey: 'navSimulator', icon: ArrowRightLeft },
+  { href: '/', labelKey: 'navOverview', shortLabelKey: 'navShortOverview', icon: LayoutDashboard },
+  { href: '/clients', labelKey: 'navClients', shortLabelKey: 'navShortClients', icon: ShieldCheck },
+  { href: '/audit', labelKey: 'navAudit', shortLabelKey: 'navShortAudit', icon: Activity },
+  { href: '/simulator', labelKey: 'navSimulator', shortLabelKey: 'navShortSimulator', icon: ArrowRightLeft },
   { href: '/mcp-tester', labelKey: 'navMcpTester', icon: Terminal },
-  { href: '/settings', labelKey: 'navSettings', icon: Settings },
+  { href: '/settings', labelKey: 'navSettings', shortLabelKey: 'navShortSettings', icon: Settings },
 ];
 
 const MOBILE_BOTTOM_HREFS = new Set(['/', '/clients', '/audit', '/simulator', '/settings']);
@@ -512,11 +513,11 @@ export default function EnterpriseConsoleShell({
               <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm min-w-0">
                 <Link
                   href="/"
-                  className="font-semibold text-slate-900 hover:text-indigo-600 transition-colors whitespace-nowrap shrink-0 lg:hidden"
+                  className="hidden sm:inline lg:hidden font-semibold text-slate-900 hover:text-indigo-600 transition-colors whitespace-nowrap shrink-0"
                 >
                   {t('brandName')}
                 </Link>
-                <span className="text-slate-300 lg:hidden" aria-hidden="true">
+                <span className="hidden sm:inline lg:hidden text-slate-300" aria-hidden="true">
                   /
                 </span>
                 <span className="hidden lg:inline text-slate-500 font-medium whitespace-nowrap">
@@ -592,7 +593,9 @@ export default function EnterpriseConsoleShell({
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate max-w-full">{t(item.labelKey)}</span>
+                <span className="truncate max-w-full">
+                  {t(item.shortLabelKey ?? item.labelKey)}
+                </span>
               </Link>
             );
           })}

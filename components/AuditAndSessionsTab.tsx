@@ -10,9 +10,11 @@ import {
   KeyRound,
   Trash2,
   Activity,
+  Download,
 } from 'lucide-react';
 import { AuditLog } from '@/types/coolify';
 import { ActiveTokenSummary, formatUtcTimestamp } from '@/lib/client-utils';
+import { auditLogsToCsv } from '@/lib/security-policy';
 import { ClientWithTokenCount } from './RegisterClientModal';
 import { useI18n } from './I18nProvider';
 
@@ -211,6 +213,27 @@ export default function AuditAndSessionsTab({
     (l) => l.status === 'unauthorized' || l.status === 'error'
   ).length;
 
+  const triggerDownload = (content: string, mimeType: string, extension: 'csv' | 'json') => {
+    const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `coolify-audit-${dateStamp}.${extension}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCsv = () => {
+    triggerDownload(auditLogsToCsv(visibleLogs), 'text/csv', 'csv');
+  };
+
+  const handleExportJson = () => {
+    triggerDownload(JSON.stringify(visibleLogs, null, 2), 'application/json', 'json');
+  };
+
   return (
     <div className="space-y-8" data-testid="audit-sessions-tab">
       {/* Header & Controls */}
@@ -224,7 +247,29 @@ export default function AuditAndSessionsTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="export-audit-csv-btn"
+            onClick={handleExportCsv}
+            disabled={visibleLogs.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {t('exportCsvBtn')}
+          </button>
+
+          <button
+            type="button"
+            data-testid="export-audit-json-btn"
+            onClick={handleExportJson}
+            disabled={visibleLogs.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {t('exportJsonBtn')}
+          </button>
+
           <button
             type="button"
             onClick={() => setAutoRefresh((prev) => !prev)}

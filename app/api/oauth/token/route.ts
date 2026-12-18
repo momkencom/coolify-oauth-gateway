@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { verifyPkceChallenge, getCanonicalMcpResource, resolveMcpResource } from '@/lib/oauth-crypto';
+import { evaluateClientLifecycle } from '@/lib/security-policy';
 
 function tokenError(error: string, description: string, status = 400) {
   return NextResponse.json({ error, error_description: description }, { status });
@@ -70,6 +71,11 @@ export async function POST(req: NextRequest) {
   const client = oauthStore.getClientByClientId(clientId);
   if (!client) return tokenError('invalid_client', 'Client authentication failed.', 401);
 
+  const lifecycle = evaluateClientLifecycle(client);
+  if (!lifecycle.allowed) {
+    return tokenError(lifecycle.code || 'access_denied', lifecycle.reason || 'Client is not active.', 403);
+  }
+
   const expectedResource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
   const resource = resolveMcpResource(requestedResource, expectedResource);
   if (!resource) return tokenError('invalid_target', 'The requested resource is not supported by this authorization server.');
@@ -121,7 +127,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       access_token: tokenRecord.accessToken,
       token_type: 'Bearer',
-      expires_in: 2592000,
+      expires_in: tokenRecord.expiresInSeconds,
       refresh_token: tokenRecord.refreshToken,
       scope: authCodeObj.scopes.join(' '),
     }, { headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } });
@@ -162,7 +168,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       access_token: tokenRecord.accessToken,
       token_type: 'Bearer',
-      expires_in: 2592000,
+      expires_in: tokenRecord.expiresInSeconds,
       refresh_token: tokenRecord.refreshToken,
       scope: verifiedRefresh.scopes.join(' '),
     }, { headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } });
