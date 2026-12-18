@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
     issuer: origin,
     authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/api/oauth/token`,
+    registration_endpoint: `${origin}/api/oauth/register`,
     revocation_endpoint: `${origin}/api/oauth/revoke`,
     introspection_endpoint: `${origin}/api/oauth/introspect`,
     scopes_supported: [
