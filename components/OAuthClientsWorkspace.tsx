@@ -36,6 +36,7 @@ export default function OAuthClientsWorkspace({
   initialGatewayConfig,
 }: OAuthClientsWorkspaceProps) {
   const [gatewayConfig, setGatewayConfig] = useState<UpstreamConfigPublic>(initialGatewayConfig);
+  const [mounted] = useState(true);
   const [adminToken, setAdminTokenState] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -270,7 +271,11 @@ export default function OAuthClientsWorkspace({
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {needsSetup ? (
+        {!mounted ? (
+          <div className="py-20 text-center text-sm text-slate-500">
+            Loading gateway console...
+          </div>
+        ) : needsSetup ? (
           <UpstreamSetupGate
             initialTargetType={gatewayConfig.targetType ?? 'coolify_api'}
             initialTargetUrl={gatewayConfig.targetUrl ?? ''}
