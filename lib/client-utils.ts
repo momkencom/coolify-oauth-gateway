@@ -1,6 +1,7 @@
 import { OAuthClient } from '@/types/coolify';
 
 export const AVAILABLE_SCOPES = [
+  { id: 'offline_access', label: 'offline_access', summary: 'Maintain access by allowing refresh tokens' },
   { id: 'coolify:read', label: 'coolify:read', summary: 'Read servers, projects, and logs' },
   { id: 'coolify:write', label: 'coolify:write', summary: 'Modify environment variables and settings' },
   { id: 'coolify:deploy', label: 'coolify:deploy', summary: 'Trigger application deployments' },
@@ -8,6 +9,19 @@ export const AVAILABLE_SCOPES = [
   { id: 'databases:manage', label: 'databases:manage', summary: 'Inspect and back up managed databases' },
   { id: 'mcp:execute', label: 'mcp:execute', summary: 'Invoke Coolify Model Context Protocol tools' },
 ] as const;
+
+/** Upgrade only the pre-registered ChatGPT connector to support durable OAuth sessions. */
+export function migrateChatGptConnectorClient<T extends OAuthClient>(client: T): T {
+  if (client.clientId !== 'coolify_ai_9e18a52e8478') return client;
+
+  const grants = Array.isArray(client.grants) ? client.grants : [];
+  const scopes = Array.isArray(client.scopes) ? client.scopes : [];
+  return {
+    ...client,
+    grants: [...new Set([...grants, 'refresh_token'])],
+    scopes: [...new Set([...scopes, 'offline_access'])],
+  };
+}
 
 export interface ClientFormInput {
   name: string;
