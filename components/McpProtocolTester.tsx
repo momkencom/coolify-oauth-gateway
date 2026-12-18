@@ -265,8 +265,8 @@ export default function McpProtocolTester({
       setSendUnauthenticated(false);
       onTokensChanged?.();
       return tokenData.access_token as string;
-    } catch {
-      setAuthError('Network error while minting OAuth2 token.');
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Network error while minting OAuth2 token.');
       return null;
     } finally {
       setMintingToken(false);
