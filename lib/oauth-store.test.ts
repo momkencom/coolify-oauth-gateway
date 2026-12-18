@@ -13,10 +13,7 @@ test('OAuth client lookups refresh DCR registrations written by another runtime 
   delete process.env.NEXT_PHASE;
 
   try {
-    const [{ OAuthStore }, persistentState] = await Promise.all([
-      import('./oauth-store'),
-      import('./sqlite-state'),
-    ]);
+    const { OAuthStore } = await import('./oauth-store');
     const registrationRuntime = new OAuthStore();
     const authorizationRuntime = new OAuthStore();
     const clientId = 'dcr_' + crypto.randomBytes(24).toString('base64url');
