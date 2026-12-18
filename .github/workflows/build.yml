@@ -16,7 +16,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Test OAuth and MCP protocol utilities
-        run: npx --yes tsx --test lib/oauth-crypto.test.ts lib/oauth-metadata.test.ts lib/mcp-tester-utils.test.ts
+        run: npx --yes tsx --test lib/oauth-crypto.test.ts lib/oauth-metadata.test.ts lib/mcp-tester-utils.test.ts lib/client-utils.test.ts
       - name: Build Next.js application
         run: npm run build
         env:

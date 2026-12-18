@@ -7,7 +7,7 @@ import {
   UpstreamConfigPublic,
   UpstreamTargetType,
 } from '@/lib/gateway-utils';
-import { maskSecret } from '@/lib/client-utils';
+import { maskSecret, migrateChatGptConnectorClient } from '@/lib/client-utils';
 import {
   hashApprovalKey,
   isValidEightDigitKey,
@@ -54,8 +54,8 @@ const initialClients: OAuthClient[] = [
     name: 'ChatGPT Connector',
     description: 'Public OAuth2 client using PKCE for the ChatGPT Coolify connector.',
     redirectUris: ['https://chatgpt.com/connector/oauth/m-QlyyhRXsrs'],
-    grants: ['authorization_code'],
-    scopes: ['coolify:read', 'coolify:write', 'coolify:deploy', 'servers:manage', 'databases:manage', 'mcp:execute'],
+    grants: ['authorization_code', 'refresh_token'],
+    scopes: ['coolify:read', 'coolify:write', 'coolify:deploy', 'servers:manage', 'databases:manage', 'mcp:execute', 'offline_access'],
     isTrusted: true,
     createdAt: '2026-12-17T00:00:00.000Z',
   },
@@ -173,7 +173,7 @@ class OAuthStore {
         if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(normalized.clientId)) {
           return { ...normalized, clientSecret: '' };
         }
-        return normalized;
+        return migrateChatGptConnectorClient(normalized);
       });
       this.tokens = saved.tokens ?? [];
       this.consumedAuthCodeJtis = new Set(saved.consumedAuthCodeJtis ?? []);
