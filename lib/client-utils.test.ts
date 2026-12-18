@@ -5,6 +5,7 @@ import {
   validateClientInput,
   filterOAuthClients,
   maskSecret,
+  migrateChatGptConnectorClient,
 } from './client-utils';
 import { OAuthClient } from '../types/coolify';
 
@@ -84,4 +85,27 @@ test('filterOAuthClients filters by trust status and search query across name, c
 test('maskSecret preserves prefix and suffix while hiding middle characters', () => {
   const masked = maskSecret('cs_live_9f8e7d6c5b4a3z2y1w');
   assert.equal(masked, 'cs_live_••••••••2y1w');
+});
+
+
+test('ChatGPT connector migration enables refresh tokens and offline access without widening other clients', () => {
+  const connector: OAuthClient = {
+    id: 'chatgpt-connector',
+    clientId: 'coolify_ai_9e18a52e8478',
+    clientSecret: '',
+    name: 'ChatGPT Connector',
+    description: 'Public OAuth2 client using PKCE.',
+    redirectUris: ['https://chatgpt.com/connector/oauth/m-QlyyhRXsrs'],
+    grants: ['authorization_code'],
+    scopes: ['coolify:read', 'mcp:execute'],
+    isTrusted: true,
+    createdAt: '2026-12-17T00:00:00.000Z',
+  };
+  const migrated = migrateChatGptConnectorClient(connector);
+  assert.deepEqual(migrated.grants, ['authorization_code', 'refresh_token']);
+  assert.deepEqual(migrated.scopes, ['coolify:read', 'mcp:execute', 'offline_access']);
+  assert.deepEqual(migrateChatGptConnectorClient(migrated), migrated);
+
+  const unrelated = { ...connector, clientId: 'another-client' };
+  assert.equal(migrateChatGptConnectorClient(unrelated), unrelated);
 });
