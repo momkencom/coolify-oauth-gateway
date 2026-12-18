@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Play,
   Copy,
@@ -122,11 +122,24 @@ export default function McpProtocolTester({
   upstreamUrl,
   onTokensChanged,
 }: McpProtocolTesterProps) {
-  const [selectedClientId, setSelectedClientId] = useState<string>(
-    clients[0]?.clientId ?? ''
-  );
-  const [bearerToken, setBearerToken] = useState<string>('');
-  const [saveBearerToken, setSaveBearerToken] = useState(false);
+  const initialClientId = clients[0]?.clientId ?? '';
+  const [selectedClientId, setSelectedClientId] = useState<string>(initialClientId);
+  const [bearerToken, setBearerToken] = useState<string>(() => {
+    if (!initialClientId || typeof window === 'undefined') return '';
+    try {
+      return sessionStorage.getItem(`mcp_bearer_token:${initialClientId}`) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [saveBearerToken, setSaveBearerToken] = useState<boolean>(() => {
+    if (!initialClientId || typeof window === 'undefined') return false;
+    try {
+      return Boolean(sessionStorage.getItem(`mcp_bearer_token:${initialClientId}`));
+    } catch {
+      return false;
+    }
+  });
   const [tokenMeta, setTokenMeta] = useState<{
     clientName: string;
     scope: string;
@@ -166,23 +179,23 @@ export default function McpProtocolTester({
   const effectiveClient =
     clients.find((c) => c.clientId === selectedClientId) ?? clients[0] ?? null;
 
-  useEffect(() => {
-    if (!selectedClientId) {
+  const handleClientSelectChange = (nextClientId: string) => {
+    setSelectedClientId(nextClientId);
+    setTokenMeta(null);
+    if (!nextClientId) {
       setBearerToken('');
       setSaveBearerToken(false);
-      setTokenMeta(null);
       return;
     }
     try {
-      const savedToken = sessionStorage.getItem(`mcp_bearer_token:${selectedClientId}`);
+      const savedToken = sessionStorage.getItem(`mcp_bearer_token:${nextClientId}`);
       setBearerToken(savedToken || '');
       setSaveBearerToken(Boolean(savedToken));
     } catch {
       setBearerToken('');
       setSaveBearerToken(false);
     }
-    setTokenMeta(null);
-  }, [selectedClientId]);
+  };
 
   const persistBearerTokenForSession = (token: string) => {
     if (!saveBearerToken || !selectedClientId) return;
@@ -850,7 +863,7 @@ export default function McpProtocolTester({
             <select
               id="mcp-test-client-select"
               value={selectedClientId}
-              onChange={(e) => setSelectedClientId(e.target.value)}
+              onChange={(e) => handleClientSelectChange(e.target.value)}
               disabled={clients.length === 0}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             >

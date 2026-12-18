@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   Plus,
@@ -27,40 +27,68 @@ import ClientDetailDrawer from './ClientDetailDrawer';
 import UpstreamSetupGate from './UpstreamSetupGate';
 import UnlockGatewayCard from './UnlockGatewayCard';
 import McpProtocolTester from './McpProtocolTester';
+import OAuthFlowSimulator from './OAuthFlowSimulator';
 
 interface OAuthClientsWorkspaceProps {
   initialGatewayConfig: UpstreamConfigPublic;
+}
+
+const emptySubscribe = () => () => {};
+const ADMIN_TOKEN_EVENT = 'coolify-admin-token-change';
+
+function subscribeAdminToken(onStoreChange: () => void) {
+  window.addEventListener('storage', onStoreChange);
+  window.addEventListener(ADMIN_TOKEN_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener('storage', onStoreChange);
+    window.removeEventListener(ADMIN_TOKEN_EVENT, onStoreChange);
+  };
+}
+
+function getClientAdminToken(): string | null {
+  try {
+    return sessionStorage.getItem('coolify_admin_token') || null;
+  } catch {
+    return null;
+  }
+}
+
+function getServerAdminToken(): string | null {
+  return null;
+}
+
+function getClientOrigin(): string {
+  return window.location.origin;
+}
+
+function getServerOrigin(): string {
+  return 'https://your-gateway-host';
 }
 
 export default function OAuthClientsWorkspace({
   initialGatewayConfig,
 }: OAuthClientsWorkspaceProps) {
   const [gatewayConfig, setGatewayConfig] = useState<UpstreamConfigPublic>(initialGatewayConfig);
-  const [mounted] = useState(true);
-  const [adminToken, setAdminTokenState] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        return sessionStorage.getItem('coolify_admin_token') || null;
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  });
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const adminToken = useSyncExternalStore(
+    subscribeAdminToken,
+    getClientAdminToken,
+    getServerAdminToken
+  );
 
   const setAdminToken = useCallback((token: string | null) => {
-    setAdminTokenState(token);
+    try {
+      if (token) sessionStorage.setItem('coolify_admin_token', token);
+      else sessionStorage.removeItem('coolify_admin_token');
+    } catch {
+      // ignore sessionStorage errors
+    }
     if (typeof window !== 'undefined') {
-      try {
-        if (token) sessionStorage.setItem('coolify_admin_token', token);
-        else sessionStorage.removeItem('coolify_admin_token');
-      } catch {
-        // ignore sessionStorage errors
-      }
+      window.dispatchEvent(new Event(ADMIN_TOKEN_EVENT));
     }
   }, []);
 
-  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'clients' | 'mcp_tester'>('clients');
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'clients' | 'oauth_simulator' | 'mcp_tester'>('clients');
   const [showEnvPanel, setShowEnvPanel] = useState(false);
 
   const [isEditingUpstream, setIsEditingUpstream] = useState(false);
@@ -220,16 +248,13 @@ export default function OAuthClientsWorkspace({
     !gatewayConfig.approvalKeyConfigured ||
     isEditingUpstream;
   const isUnlocked = Boolean(adminToken);
-  const isWorkspaceVisible = !needsSetup && isUnlocked;
+  const isWorkspaceVisible = mounted && !needsSetup && isUnlocked;
   const resolvedEndpoints = resolveUpstreamEndpoints(
     gatewayConfig.targetUrl,
     gatewayConfig.targetType
   );
 
-  const origin =
-    typeof window !== 'undefined'
-      ? window.location.origin
-      : 'https://your-gateway-host';
+  const origin = useSyncExternalStore(emptySubscribe, getClientOrigin, getServerOrigin);
 
   const envSnippetText = 'SQLITE_PATH=/data/oauth.sqlite\nDocker volume: coolify-oauth2-data:/data\nEncryption: AES-256-GCM';
 
@@ -463,7 +488,7 @@ export default function OAuthClientsWorkspace({
               <div
                 role="tablist"
                 aria-label="Gateway workspace view"
-                className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg self-start"
+                className="inline-flex flex-wrap sm:flex-nowrap items-center p-1 bg-slate-200/70 rounded-lg self-start max-w-full overflow-x-auto"
               >
                 <button
                   type="button"
@@ -477,6 +502,20 @@ export default function OAuthClientsWorkspace({
                   }`}
                 >
                   OAuth2 Clients ({clients.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="tab-oauth-simulator"
+                  aria-selected={activeWorkspaceTab === 'oauth_simulator'}
+                  onClick={() => setActiveWorkspaceTab('oauth_simulator')}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeWorkspaceTab === 'oauth_simulator'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  OAuth2 Flow Simulator
                 </button>
                 <button
                   type="button"
@@ -501,7 +540,15 @@ export default function OAuthClientsWorkspace({
               </div>
             </div>
 
-            {activeWorkspaceTab === 'mcp_tester' && adminToken ? (
+            {activeWorkspaceTab === 'oauth_simulator' && adminToken ? (
+              <OAuthFlowSimulator
+                adminToken={adminToken}
+                clients={clients}
+                origin={origin}
+                onTokensChanged={() => void fetchClients()}
+                onRegisterClient={() => setShowRegisterModal(true)}
+              />
+            ) : activeWorkspaceTab === 'mcp_tester' && adminToken ? (
               <McpProtocolTester
                 adminToken={adminToken}
                 clients={clients}

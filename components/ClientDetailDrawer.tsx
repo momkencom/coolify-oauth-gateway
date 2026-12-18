@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import {
   X,
   Copy,
@@ -60,12 +60,13 @@ export default function ClientDetailDrawer({
     payload?: string;
   } | null>(null);
 
-  if (!client) return null;
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => 'https://coolify.example.com'
+  );
 
-  const origin =
-    typeof window !== 'undefined'
-      ? window.location.origin
-      : 'https://coolify.example.com';
+  if (!client) return null;
 
   const handleCopy = (value: string, field: string) => {
     navigator.clipboard.writeText(value);

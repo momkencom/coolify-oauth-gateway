@@ -61,10 +61,18 @@ export function readPersistentState<T>(): T | null {
     | { iv: Buffer; auth_tag: Buffer; payload: Buffer }
     | undefined;
   if (!row) return null;
-  const decipher = crypto.createDecipheriv('aes-256-gcm', getEncryptionKey(), row.iv);
-  decipher.setAuthTag(row.auth_tag);
-  const plaintext = Buffer.concat([decipher.update(row.payload), decipher.final()]);
-  return JSON.parse(plaintext.toString('utf8')) as T;
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getEncryptionKey(), row.iv);
+    decipher.setAuthTag(row.auth_tag);
+    const plaintext = Buffer.concat([decipher.update(row.payload), decipher.final()]);
+    return JSON.parse(plaintext.toString('utf8')) as T;
+  } catch (err) {
+    console.warn(
+      '[sqlite-state] Failed to decrypt persistent state; falling back to clean initialization:',
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  }
 }
 
 export function writePersistentState(value: unknown): void {
