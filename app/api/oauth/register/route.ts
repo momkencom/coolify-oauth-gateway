@@ -54,11 +54,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'invalid_redirect_uri', error_description: 'Duplicate redirect URIs are not allowed.' }, { status: 400 });
   }
 
-  const grantTypes = body.grant_types === undefined ? ['authorization_code'] : body.grant_types;
+  const grantTypes = body.grant_types === undefined ? ['authorization_code', 'refresh_token'] : body.grant_types;
   const responseTypes = body.response_types === undefined ? ['code'] : body.response_types;
-  if (!Array.isArray(grantTypes) || grantTypes.length !== 1 || grantTypes[0] !== 'authorization_code'
+  if (!Array.isArray(grantTypes) || !grantTypes.includes('authorization_code')
+    || grantTypes.some((grant) => grant !== 'authorization_code' && grant !== 'refresh_token')
+    || new Set(grantTypes).size !== grantTypes.length
     || !Array.isArray(responseTypes) || responseTypes.length !== 1 || responseTypes[0] !== 'code') {
-    return NextResponse.json({ error: 'invalid_client_metadata', error_description: 'Only authorization_code grant and code response type are supported.' }, { status: 400 });
+    return NextResponse.json({ error: 'invalid_client_metadata', error_description: 'Supported grants are authorization_code and optional refresh_token; response type must be code.' }, { status: 400 });
   }
   if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== 'none') {
     return NextResponse.json({ error: 'invalid_client_metadata', error_description: 'Public clients must use token_endpoint_auth_method=none.' }, { status: 400 });
@@ -81,7 +83,7 @@ export async function POST(req: NextRequest) {
     name,
     description: 'Dynamically registered public OAuth client using Authorization Code with PKCE.',
     redirectUris: normalizedUris,
-    grants: ['authorization_code'],
+    grants: grantTypes as ('authorization_code' | 'refresh_token')[],
     scopes: requestedScopes,
     isTrusted: false,
     createdAt: new Date().toISOString(),
