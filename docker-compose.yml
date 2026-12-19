@@ -14,7 +14,7 @@ services:
       - HOSTNAME=0.0.0.0
       - APP_URL=${APP_URL:-http://localhost:3000}
       - SQLITE_PATH=/data/oauth.sqlite
-      # One-time migration only: imported into SQLite when the database is empty.
+      # Optional: used only when initializing an empty SQLite database (otherwise configure via /setup).
       - COOLIFY_UPSTREAM_TYPE=${COOLIFY_UPSTREAM_TYPE:-coolify_api}
       - COOLIFY_URL=${COOLIFY_URL:-}
       - COOLIFY_API_TOKEN=${COOLIFY_API_TOKEN:-}

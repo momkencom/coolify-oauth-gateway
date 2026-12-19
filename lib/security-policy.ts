@@ -7,6 +7,11 @@ import {
 } from '@/types/coolify';
 import { ActiveTokenSummary } from './client-utils';
 import { isSafeUpstreamUrl } from './gateway-utils';
+import {
+  MAX_RATE_LIMIT_PER_MINUTE,
+  MIN_RATE_LIMIT_PER_MINUTE,
+  normalizeCorsOrigins,
+} from './runtime-guardrails';
 
 export const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 30 * 24 * 3600; // 30 days
 export const MIN_ACCESS_TOKEN_TTL_SECONDS = 300; // 5 minutes
@@ -107,6 +112,8 @@ export function getDefaultSecuritySettings(): GatewaySecuritySettings {
     webhookUrl: '',
     webhookOnDenied: true,
     webhookOnDeploy: true,
+    defaultRateLimitPerMinute: 0,
+    allowedCorsOrigins: [],
   };
 }
 
@@ -151,6 +158,26 @@ export function validateSecuritySettingsInput(input: Partial<GatewaySecuritySett
     }
   }
 
+  const rawRateLimit =
+    input.defaultRateLimitPerMinute === undefined ||
+    input.defaultRateLimitPerMinute === null ||
+    (input.defaultRateLimitPerMinute as unknown) === ''
+      ? 0
+      : Number(input.defaultRateLimitPerMinute);
+  if (
+    !Number.isFinite(rawRateLimit) ||
+    !Number.isInteger(rawRateLimit) ||
+    (rawRateLimit !== 0 &&
+      (rawRateLimit < MIN_RATE_LIMIT_PER_MINUTE || rawRateLimit > MAX_RATE_LIMIT_PER_MINUTE))
+  ) {
+    errors.defaultRateLimitPerMinute = `Default rate limit must be 0 (unlimited) or an integer between ${MIN_RATE_LIMIT_PER_MINUTE} and ${MAX_RATE_LIMIT_PER_MINUTE} req/min.`;
+  }
+
+  const corsCheck = normalizeCorsOrigins(input.allowedCorsOrigins ?? []);
+  if (!corsCheck.valid) {
+    errors.allowedCorsOrigins = `Invalid CORS origin(s): ${corsCheck.invalidEntries.join('; ')}`;
+  }
+
   return {
     valid: Object.keys(errors).length === 0,
     errors,
@@ -161,6 +188,8 @@ export function validateSecuritySettingsInput(input: Partial<GatewaySecuritySett
       webhookUrl: normalizedWebhookUrl,
       webhookOnDenied: input.webhookOnDenied ?? true,
       webhookOnDeploy: input.webhookOnDeploy ?? true,
+      defaultRateLimitPerMinute: Number.isFinite(rawRateLimit) ? Math.round(rawRateLimit) : 0,
+      allowedCorsOrigins: corsCheck.origins,
     },
   };
 }

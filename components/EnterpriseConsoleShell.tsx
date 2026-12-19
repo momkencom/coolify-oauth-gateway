@@ -14,7 +14,6 @@ import {
   LayoutDashboard,
   ShieldCheck,
   Activity,
-  ArrowRightLeft,
   Terminal,
   Settings,
   Menu,
@@ -24,7 +23,8 @@ import {
   KeyRound,
   Languages,
   Shield,
-  Bot,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { UpstreamConfigPublic } from '@/lib/gateway-utils';
 import { ClientWithTokenCount } from './RegisterClientModal';
@@ -33,6 +33,7 @@ import RotateApprovalKeyModal from './RotateApprovalKeyModal';
 import UnlockGatewayCard from './UnlockGatewayCard';
 import UpstreamSetupGate from './UpstreamSetupGate';
 import { useI18n } from './I18nProvider';
+import { useTheme } from './ThemeProvider';
 import { MessageKey } from '@/lib/i18n';
 
 const emptySubscribe = () => () => {};
@@ -103,13 +104,11 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/', labelKey: 'navOverview', shortLabelKey: 'navShortOverview', icon: LayoutDashboard },
   { href: '/clients', labelKey: 'navClients', shortLabelKey: 'navShortClients', icon: ShieldCheck },
   { href: '/audit', labelKey: 'navAudit', shortLabelKey: 'navShortAudit', icon: Activity },
-  { href: '/simulator', labelKey: 'navSimulator', shortLabelKey: 'navShortSimulator', icon: ArrowRightLeft },
-  { href: '/chatgpt', labelKey: 'navChatGpt', shortLabelKey: 'navShortChatGpt', icon: Bot },
-  { href: '/mcp-tester', labelKey: 'navMcpTester', icon: Terminal },
+  { href: '/mcp-tester', labelKey: 'navMcpTester', shortLabelKey: 'navShortMcpTester', icon: Terminal },
   { href: '/settings', labelKey: 'navSettings', shortLabelKey: 'navShortSettings', icon: Settings },
 ];
 
-const MOBILE_BOTTOM_HREFS = new Set(['/', '/clients', '/audit', '/simulator', '/settings']);
+const MOBILE_BOTTOM_HREFS = new Set(['/', '/clients', '/audit', '/mcp-tester', '/settings']);
 
 interface EnterpriseConsoleShellProps {
   initialGatewayConfig: UpstreamConfigPublic;
@@ -122,6 +121,7 @@ export default function EnterpriseConsoleShell({
 }: EnterpriseConsoleShellProps) {
   const pathname = usePathname();
   const { locale, dir, toggleLocale, t } = useI18n();
+  const { theme, toggleTheme } = useTheme();
 
   const [gatewayConfig, setGatewayConfig] = useState<UpstreamConfigPublic>(initialGatewayConfig);
   const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
@@ -241,14 +241,26 @@ export default function EnterpriseConsoleShell({
               {t('brandName')}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={toggleLocale}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Languages className="w-3.5 h-3.5" />
-            {t('switchLang')}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? t('themeSwitchToLight') : t('themeSwitchToDark')}
+              title={theme === 'dark' ? t('themeSwitchToLight') : t('themeSwitchToDark')}
+              data-testid="shell-theme-toggle"
+              className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={toggleLocale}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              {t('switchLang')}
+            </button>
+          </div>
         </header>
         <main className="flex-1 px-4 sm:px-6 py-6">
           <UpstreamSetupGate
@@ -286,14 +298,26 @@ export default function EnterpriseConsoleShell({
               {t('brandSection')}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={toggleLocale}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Languages className="w-3.5 h-3.5" />
-            {t('switchLang')}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? t('themeSwitchToLight') : t('themeSwitchToDark')}
+              title={theme === 'dark' ? t('themeSwitchToLight') : t('themeSwitchToDark')}
+              data-testid="shell-theme-toggle"
+              className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={toggleLocale}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              {t('switchLang')}
+            </button>
+          </div>
         </header>
         <main className="flex-1 flex flex-col justify-center">
           <UnlockGatewayCard
@@ -535,6 +559,17 @@ export default function EnterpriseConsoleShell({
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? t('themeSwitchToLight') : t('themeSwitchToDark')}
+                title={theme === 'dark' ? t('themeSwitchToLight') : t('themeSwitchToDark')}
+                data-testid="shell-theme-toggle"
+                className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors shrink-0 cursor-pointer"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+
               <button
                 type="button"
                 onClick={toggleLocale}

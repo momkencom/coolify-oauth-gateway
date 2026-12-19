@@ -23,6 +23,7 @@ test('handleMcpToolCall executes list_servers and validates missing required par
       serversRes.result !== null &&
       'total' in serversRes.result
   );
+  assert.equal((serversRes.result as { total: number }).total, 0);
 
   const missingRes = handleMcpToolCall('deploy_application', {}, 'Test Client');
   assert.match(missingRes.error || '', /Missing required argument: app_id/);

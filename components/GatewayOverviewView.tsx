@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   ShieldCheck,
   Activity,
-  ArrowRightLeft,
   Terminal,
   Settings,
   Copy,
@@ -22,6 +21,7 @@ import { formatUtcTimestamp } from '@/lib/client-utils';
 import { useGatewayConsole } from './EnterpriseConsoleShell';
 import { useI18n } from './I18nProvider';
 import UpstreamHealthBanner from './UpstreamHealthBanner';
+import ConformanceCheckerCard from './ConformanceCheckerCard';
 
 export default function GatewayOverviewView() {
   const { gatewayConfig, adminToken, origin, clients } = useGatewayConsole();
@@ -79,13 +79,13 @@ export default function GatewayOverviewView() {
     {
       id: 'rest',
       label: 'REST API Proxy',
-      value: `${origin}/server/api/*`,
+      value: `${origin}/api/*`,
       target: resolvedEndpoints.apiBaseUrl ? `${resolvedEndpoints.apiBaseUrl}/*` : '',
     },
     {
       id: 'mcp',
       label: 'MCP Server Endpoint',
-      value: `${origin}/server/mcp`,
+      value: `${origin}/mcp`,
       target: resolvedEndpoints.mcpUrl || '',
     },
     {
@@ -110,13 +110,6 @@ export default function GatewayOverviewView() {
       title: t('cardAuditTitle'),
       desc: t('cardAuditDesc'),
       stat: `${totalActiveTokens}`,
-    },
-    {
-      href: '/simulator',
-      icon: ArrowRightLeft,
-      title: t('cardSimulatorTitle'),
-      desc: t('cardSimulatorDesc'),
-      stat: 'PKCE',
     },
     {
       href: '/mcp-tester',
@@ -150,6 +143,9 @@ export default function GatewayOverviewView() {
 
       {/* Real-Time Upstream Health Banner */}
       <UpstreamHealthBanner adminToken={adminToken} />
+
+      {/* One-Click ChatGPT & MCP Conformance Checker */}
+      <ConformanceCheckerCard adminToken={adminToken} />
 
       {/* KPI Metric Strip */}
       <section
@@ -377,7 +373,7 @@ export default function GatewayOverviewView() {
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{t('quickModulesDesc')}</p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {moduleCards.map((card) => {
             const Icon = card.icon;
             return (

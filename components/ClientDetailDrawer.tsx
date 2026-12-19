@@ -64,6 +64,9 @@ export default function ClientDetailDrawer({
     Array.isArray(client?.allowedTools) ? client.allowedTools : []
   );
   const [customToolName, setCustomToolName] = useState('');
+  const [rateLimitPerMinute, setRateLimitPerMinute] = useState<string>(
+    String(client?.rateLimitPerMinute ?? 0)
+  );
 
   const [showSecret, setShowSecret] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -178,11 +181,14 @@ export default function ClientDetailDrawer({
           status: lifecycleStatus,
           readOnlyMode,
           allowedTools,
+          rateLimitPerMinute:
+            rateLimitPerMinute.trim() === '' ? 0 : Number(rateLimitPerMinute.trim()),
         }),
       });
       const data = await res.json();
       if (res.ok && data.client) {
         onUpdated(data.client);
+        setRateLimitPerMinute(String(data.client.rateLimitPerMinute ?? 0));
         setSaveNotice(t('drawerSavedMsg'));
       } else if (data.errors) {
         setErrors(data.errors);
@@ -255,7 +261,7 @@ export default function ClientDetailDrawer({
       }
 
       // 1. Confirm unauthenticated / non-OAuth2 request is rejected with 401
-      const unauthRes = await fetch('/server/mcp', {
+      const unauthRes = await fetch('/mcp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 0 }),
@@ -320,8 +326,8 @@ export default function ClientDetailDrawer({
         return;
       }
 
-      // 3. Call /server/mcp using the Gateway OAuth2 Bearer token
-      const mcpRes = await fetch('/server/mcp', {
+      // 3. Call /mcp using the Gateway OAuth2 Bearer token
+      const mcpRes = await fetch('/mcp', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -357,7 +363,7 @@ export default function ClientDetailDrawer({
           : scopeDenied
           ? `OAuth2 token issued, but client scopes (${tokenData.scope || 'none'}) lack coolify:read or mcp:execute for MCP tools/list (403).`
           : gatewayRejectedAuth
-          ? `OAuth2 token was rejected by /server/mcp (401): ${mcpData?.error?.message || 'Unauthorized'}.`
+          ? `OAuth2 token was rejected by /mcp (401): ${mcpData?.error?.message || 'Unauthorized'}.`
           : `OAuth2 token issued & accepted by gateway, upstream MCP responded with HTTP ${mcpRes.status}.`;
 
       setHandshakeResult({
@@ -455,8 +461,8 @@ export default function ClientDetailDrawer({
     {
       mcpServers: {
         coolify: {
-          url: `${origin}/server/mcp`,
-          apiBaseUrl: `${origin}/server/api/{path}`,
+          url: `${origin}/mcp`,
+          apiBaseUrl: `${origin}/api/{path}`,
           oauth2: {
             discoveryUrl: `${origin}/.well-known/oauth-authorization-server`,
             clientId: client.clientId,
@@ -787,6 +793,30 @@ export default function ClientDetailDrawer({
                   </p>
                 </div>
               </label>
+
+              <div>
+                <label
+                  htmlFor="edit-client-rate-limit"
+                  className="block text-xs font-semibold text-slate-900 mb-1"
+                >
+                  {t('drawerRateLimitLabel')}
+                </label>
+                <input
+                  id="edit-client-rate-limit"
+                  type="number"
+                  min={0}
+                  max={10000}
+                  dir="ltr"
+                  value={rateLimitPerMinute}
+                  onChange={(e) => setRateLimitPerMinute(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">{t('drawerRateLimitHint')}</p>
+                {errors.rateLimitPerMinute && (
+                  <p className="text-xs text-red-600 mt-1">{errors.rateLimitPerMinute}</p>
+                )}
+              </div>
 
               <div className="space-y-2">
                 <div>

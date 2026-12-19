@@ -108,7 +108,7 @@ export function handleMcpToolCall(toolName: string, args: Record<string, unknown
     timestamp: new Date().toISOString(),
     clientName,
     action: `MCP Tool Call: ${toolName}`,
-    endpoint: '/server/mcp',
+    endpoint: '/mcp',
     status: error ? 'error' : 'success',
     details: error ? `Error: ${error}` : `Successfully executed tool with args: ${JSON.stringify(args)}`
   });
@@ -127,7 +127,7 @@ export function handleMcpResourceRead(uri: string, clientName: string): {
       timestamp: new Date().toISOString(),
       clientName,
       action: `MCP Resource Read: ${uri}`,
-      endpoint: '/server/mcp',
+      endpoint: '/mcp',
       status: 'error',
       details: `Resource not found: ${uri}`,
     });
@@ -157,7 +157,7 @@ export function handleMcpResourceRead(uri: string, clientName: string): {
     timestamp: new Date().toISOString(),
     clientName,
     action: `MCP Resource Read: ${uri}`,
-    endpoint: '/server/mcp',
+    endpoint: '/mcp',
     status: 'success',
     details: `Read ${resource.name}`,
   });
@@ -316,7 +316,7 @@ export async function executeLiveCoolifyApiToolCall(
     timestamp: new Date().toISOString(),
     clientName,
     action: `MCP Tool Call: ${toolName}`,
-    endpoint: '/server/mcp',
+    endpoint: '/mcp',
     status: error ? 'error' : 'success',
     details: error ? `Error: ${error}` : `Executed live Coolify API call`,
   });

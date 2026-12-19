@@ -14,6 +14,7 @@ export interface OAuthClient {
   status?: ClientLifecycleStatus;
   readOnlyMode?: boolean;
   allowedTools?: string[];
+  rateLimitPerMinute?: number;
 }
 
 export interface OAuthToken {
@@ -94,6 +95,36 @@ export interface GatewaySecuritySettings {
   webhookUrl: string;
   webhookOnDenied: boolean;
   webhookOnDeploy: boolean;
+  defaultRateLimitPerMinute?: number;
+  allowedCorsOrigins?: string[];
+}
+
+export interface RetiredJwksKey {
+  kid: string;
+  publicKeyPem: string;
+  retiredAt: string;
+  expiresAt: string;
+}
+
+export interface JwksStatus {
+  activeKid: string;
+  algorithm: 'RS256';
+  previousKeys: Array<{
+    kid: string;
+    retiredAt: string;
+    expiresAt: string;
+  }>;
+}
+
+export interface WebhookDeliveryRecord {
+  id: string;
+  timestamp: string;
+  eventAction: string;
+  url: string;
+  ok: boolean;
+  status?: number;
+  attempts: number;
+  error?: string;
 }
 
 export interface ClientUsageStat {

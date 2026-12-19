@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   Clock,
   BellRing,
   Send,
+  RefreshCw,
 } from 'lucide-react';
 import {
   isSafeUpstreamUrl,
@@ -26,6 +27,9 @@ import {
   DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
   validateSecuritySettingsInput,
 } from '@/lib/security-policy';
+import { parseCorsOriginsText } from '@/lib/runtime-guardrails';
+import { formatUtcTimestamp } from '@/lib/client-utils';
+import type { JwksStatus, WebhookDeliveryRecord } from '@/types/coolify';
 import { useGatewayConsole } from './EnterpriseConsoleShell';
 import { useI18n } from './I18nProvider';
 import UpstreamHealthBanner from './UpstreamHealthBanner';
@@ -77,11 +81,55 @@ export default function GatewaySettingsView() {
   const [webhookOnDeploy, setWebhookOnDeploy] = useState<boolean>(
     initialSec?.webhookOnDeploy ?? true
   );
+  const [defaultRateLimitPerMinute, setDefaultRateLimitPerMinute] = useState<string>(
+    String(initialSec?.defaultRateLimitPerMinute ?? 0)
+  );
+  const [allowedCorsOriginsText, setAllowedCorsOriginsText] = useState<string>(
+    (initialSec?.allowedCorsOrigins ?? []).join('\n')
+  );
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [policySaved, setPolicySaved] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [webhookTestMsg, setWebhookTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [webhookDeliveries, setWebhookDeliveries] = useState<WebhookDeliveryRecord[]>([]);
+
+  // JWKS RS256 rotation state
+  const [jwksStatus, setJwksStatus] = useState<JwksStatus | null>(null);
+  const [jwksGraceHours, setJwksGraceHours] = useState<number>(24);
+  const [confirmRotateJwks, setConfirmRotateJwks] = useState(false);
+  const [rotatingJwks, setRotatingJwks] = useState(false);
+  const [jwksError, setJwksError] = useState<string | null>(null);
+  const [jwksNotice, setJwksNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!adminToken) return;
+    fetch('/api/gateway/security', {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (data.jwksStatus) setJwksStatus(data.jwksStatus);
+        if (Array.isArray(data.webhookDeliveries)) {
+          setWebhookDeliveries(data.webhookDeliveries);
+        }
+        if (data.securitySettings) {
+          setDefaultRateLimitPerMinute(
+            String(data.securitySettings.defaultRateLimitPerMinute ?? 0)
+          );
+          setAllowedCorsOriginsText(
+            (data.securitySettings.allowedCorsOrigins ?? []).join('\n')
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [adminToken]);
 
   // Key rotation form
   const [currentKey, setCurrentKey] = useState('');
@@ -166,6 +214,8 @@ export default function GatewaySettingsView() {
     setPolicySaved(false);
     setWebhookTestMsg(null);
 
+    const parsedRateLimit =
+      defaultRateLimitPerMinute.trim() === '' ? 0 : Number(defaultRateLimitPerMinute.trim());
     const validation = validateSecuritySettingsInput({
       accessTokenTtlSeconds,
       refreshTokenTtlSeconds,
@@ -173,6 +223,8 @@ export default function GatewaySettingsView() {
       webhookUrl,
       webhookOnDenied,
       webhookOnDeploy,
+      defaultRateLimitPerMinute: parsedRateLimit,
+      allowedCorsOrigins: parseCorsOriginsText(allowedCorsOriginsText),
     });
 
     if (!validation.valid) {
@@ -215,7 +267,11 @@ export default function GatewaySettingsView() {
         setWebhookUrl(data.securitySettings.webhookUrl ?? '');
         setWebhookOnDenied(Boolean(data.securitySettings.webhookOnDenied));
         setWebhookOnDeploy(Boolean(data.securitySettings.webhookOnDeploy));
+        setDefaultRateLimitPerMinute(String(data.securitySettings.defaultRateLimitPerMinute ?? 0));
+        setAllowedCorsOriginsText((data.securitySettings.allowedCorsOrigins ?? []).join('\n'));
       }
+      if (data.jwksStatus) setJwksStatus(data.jwksStatus);
+      if (Array.isArray(data.webhookDeliveries)) setWebhookDeliveries(data.webhookDeliveries);
       setPolicySaved(true);
     } catch {
       setPolicyError('Network error while saving security policies.');
@@ -242,6 +298,9 @@ export default function GatewaySettingsView() {
         return;
       }
       const data = await res.json();
+      if (Array.isArray(data.webhookDeliveries)) {
+        setWebhookDeliveries(data.webhookDeliveries);
+      }
       if (res.ok && data.ok) {
         setWebhookTestMsg({
           ok: true,
@@ -257,6 +316,40 @@ export default function GatewaySettingsView() {
       setWebhookTestMsg({ ok: false, text: t('settingsWebhookTestFail') });
     } finally {
       setTestingWebhook(false);
+    }
+  };
+
+  const handleRotateJwks = async () => {
+    setRotatingJwks(true);
+    setJwksError(null);
+    setJwksNotice(null);
+    try {
+      const res = await fetch('/api/gateway/jwks/rotate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ graceHours: jwksGraceHours }),
+      });
+      if (res.status === 401) {
+        lockGateway();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setJwksError(data.error_description || t('settingsJwksRotateFail'));
+        return;
+      }
+      if (data.jwksStatus) {
+        setJwksStatus(data.jwksStatus);
+      }
+      setConfirmRotateJwks(false);
+      setJwksNotice(t('settingsJwksRotatedMsg'));
+    } catch {
+      setJwksError(t('settingsJwksRotateFail'));
+    } finally {
+      setRotatingJwks(false);
     }
   };
 
@@ -341,9 +434,19 @@ export default function GatewaySettingsView() {
       url: `${origin}/.well-known/oauth-authorization-server`,
     },
     {
+      id: 'oidc',
+      label: 'OpenID Connect Discovery Metadata',
+      url: `${origin}/.well-known/openid-configuration`,
+    },
+    {
+      id: 'jwks',
+      label: 'RS256 Public JWKS Keys',
+      url: `${origin}/.well-known/jwks.json`,
+    },
+    {
       id: 'pr',
       label: 'RFC 9728 Protected Resource (MCP)',
-      url: `${origin}/.well-known/oauth-protected-resource/server/mcp`,
+      url: `${origin}/.well-known/oauth-protected-resource/mcp`,
     },
     {
       id: 'reg',
@@ -353,12 +456,12 @@ export default function GatewaySettingsView() {
     {
       id: 'mcp',
       label: 'OAuth2-Protected MCP Endpoint',
-      url: `${origin}/server/mcp`,
+      url: `${origin}/mcp`,
     },
     {
       id: 'rest',
       label: 'OAuth2-Protected REST API Root',
-      url: `${origin}/server/api`,
+      url: `${origin}/api`,
     },
   ];
 
@@ -665,6 +768,48 @@ export default function GatewaySettingsView() {
                 </p>
               </div>
             </label>
+
+            <div className="pt-2 border-t border-slate-100 space-y-4">
+              <div>
+                <label
+                  htmlFor="settings-default-rate-limit"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  {t('settingsRateLimitLabel')}
+                </label>
+                <input
+                  id="settings-default-rate-limit"
+                  type="number"
+                  min={0}
+                  max={10000}
+                  dir="ltr"
+                  value={defaultRateLimitPerMinute}
+                  onChange={(e) => setDefaultRateLimitPerMinute(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">{t('settingsRateLimitHint')}</p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-cors-origins"
+                  className="block text-xs font-medium text-slate-700 mb-1.5"
+                >
+                  {t('settingsCorsLabel')}
+                </label>
+                <textarea
+                  id="settings-cors-origins"
+                  rows={3}
+                  dir="ltr"
+                  value={allowedCorsOriginsText}
+                  onChange={(e) => setAllowedCorsOriginsText(e.target.value)}
+                  placeholder={'https://chatgpt.com\nhttp://localhost:3000'}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">{t('settingsCorsHint')}</p>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -762,9 +907,160 @@ export default function GatewaySettingsView() {
                 {savingPolicy ? t('settingsSaving') : t('settingsSavePolicyBtn')}
               </button>
             </div>
+
+            <div className="pt-4 border-t border-slate-100 space-y-2.5" data-testid="webhook-deliveries-panel">
+              <h3 className="text-xs font-semibold text-slate-900">
+                {t('settingsWebhookHistoryTitle')}
+              </h3>
+              {webhookDeliveries.length === 0 ? (
+                <p className="text-xs text-slate-500">{t('settingsWebhookNoHistory')}</p>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                  {webhookDeliveries.slice(0, 8).map((item) => (
+                    <div key={item.id} className="px-3 py-2.5 text-xs flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-medium ${
+                              item.ok ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {item.ok ? `HTTP ${item.status ?? 200}` : item.error || 'Failed'}
+                          </span>
+                          <span className="text-slate-900 font-medium truncate">
+                            {item.eventAction}
+                          </span>
+                        </div>
+                        <div dir="ltr" className="font-mono text-[11px] text-slate-500 truncate">
+                          {item.url}
+                        </div>
+                      </div>
+                      <div className="text-end shrink-0 space-y-0.5">
+                        <div dir="ltr" className="font-mono text-[11px] text-slate-600 tabular-nums">
+                          {t('settingsWebhookAttempts')}: {item.attempts}
+                        </div>
+                        <div dir="ltr" className="font-mono text-[10px] text-slate-400 tabular-nums">
+                          {formatUtcTimestamp(item.timestamp)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </section>
       </form>
+
+      {/* RS256 JWKS Signing Key Rotation */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden" data-testid="jwks-rotation-panel">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <RefreshCw className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">{t('settingsJwksTitle')}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">{t('settingsJwksDesc')}</p>
+          </div>
+        </div>
+
+        <div className="p-6 space-y-4">
+          {jwksError && (
+            <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{jwksError}</span>
+            </div>
+          )}
+          {jwksNotice && (
+            <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{jwksNotice}</span>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="min-w-0 space-y-1">
+              <div className="text-xs font-medium text-slate-500">
+                {t('settingsJwksActiveKid')}
+              </div>
+              <code dir="ltr" className="block text-sm font-mono font-semibold text-slate-900 truncate">
+                {jwksStatus?.activeKid || 'RS256'}
+              </code>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <label htmlFor="jwks-grace-hours" className="text-xs font-medium text-slate-600">
+                {t('settingsJwksGraceLabel')}
+              </label>
+              <select
+                id="jwks-grace-hours"
+                value={jwksGraceHours}
+                onChange={(e) => setJwksGraceHours(Number(e.target.value))}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              >
+                <option value={1}>1h</option>
+                <option value={6}>6h</option>
+                <option value={24}>24h</option>
+                <option value={72}>72h</option>
+                <option value={168}>168h</option>
+              </select>
+
+              {!confirmRotateJwks ? (
+                <button
+                  type="button"
+                  data-testid="rotate-jwks-btn"
+                  onClick={() => setConfirmRotateJwks(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{t('settingsJwksRotateBtn')}</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="confirm-rotate-jwks-btn"
+                    disabled={rotatingJwks}
+                    onClick={() => void handleRotateJwks()}
+                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    {rotatingJwks ? t('settingsJwksRotating') : t('settingsJwksConfirmBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRotateJwks(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {t('cancelBtn')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h3 className="text-xs font-semibold text-slate-900">
+              {t('settingsJwksRetiredTitle')}
+            </h3>
+            {!jwksStatus || jwksStatus.previousKeys.length === 0 ? (
+              <p className="text-xs text-slate-500">{t('settingsJwksNoRetired')}</p>
+            ) : (
+              <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                {jwksStatus.previousKeys.map((key) => (
+                  <div key={key.kid} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <code dir="ltr" className="font-mono text-slate-800">
+                      {key.kid}
+                    </code>
+                    <span dir="ltr" className="font-mono tabular-nums text-[11px] text-slate-500">
+                      Expires {formatUtcTimestamp(key.expiresAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* Discovery Endpoints */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">

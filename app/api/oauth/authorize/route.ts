@@ -5,21 +5,10 @@ import { isValidRedirectUri, AVAILABLE_SCOPES } from '@/lib/client-utils';
 import { extractBearerToken } from '@/lib/gateway-utils';
 import { getCanonicalMcpResource, resolveMcpResource } from '@/lib/oauth-crypto';
 import { evaluateClientLifecycle } from '@/lib/security-policy';
-
-function getPublicOrigin(req: NextRequest): string {
-  const configuredUrl = process.env.APP_URL?.trim();
-  if (configuredUrl) {
-    try {
-      const parsed = new URL(configuredUrl);
-      if (parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
-        return parsed.origin;
-      }
-    } catch {
-      // Fall back to the request origin when APP_URL is malformed.
-    }
-  }
-  return req.nextUrl.origin;
-}
+import {
+  normalizeAuthorizePostBody,
+  resolvePublicOrigin,
+} from '@/lib/oauth-protocol';
 
 const supportedScopes = new Set<string>(AVAILABLE_SCOPES.map((scope) => scope.id));
 
@@ -80,7 +69,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'invalid_request', error_description: 'PKCE with code_challenge_method=S256 is required.' }, { status: 400 });
   }
 
-  const consentUrl = new URL('/oauth/authorize', getPublicOrigin(req));
+  const consentUrl = new URL('/oauth/authorize', resolvePublicOrigin(req.nextUrl.origin, process.env.APP_URL));
   searchParams.forEach((value, key) => consentUrl.searchParams.set(key, value));
   consentUrl.searchParams.set('resource', resource);
   return NextResponse.redirect(consentUrl.toString());
@@ -92,17 +81,43 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
-    const clientId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
-    const redirectUri = typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
-    const scope = typeof body.scope === 'string' ? body.scope.trim() : 'coolify:read mcp:execute';
-    const state = typeof body.state === 'string' ? body.state : '';
-    const codeChallenge = typeof body.codeChallenge === 'string' ? body.codeChallenge : null;
-    const codeChallengeMethod = typeof body.codeChallengeMethod === 'string' ? body.codeChallengeMethod : null;
-    const requestedResource = body.resource === undefined ? null : typeof body.resource === 'string' ? body.resource : '';
+    let rawBody: Record<string, unknown> = {};
+    const contentType = req.headers.get('content-type') || '';
+    if (
+      contentType.includes('application/x-www-form-urlencoded') ||
+      contentType.includes('multipart/form-data')
+    ) {
+      const formData = await req.formData();
+      formData.forEach((value, key) => {
+        if (typeof value === 'string') {
+          rawBody[key] = value;
+        }
+      });
+    } else {
+      const parsed = await req.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        rawBody = parsed as Record<string, unknown>;
+      }
+    }
+
+    const normalized = normalizeAuthorizePostBody(rawBody);
+    const {
+      clientId,
+      redirectUri,
+      responseType,
+      scope,
+      state,
+      codeChallenge,
+      codeChallengeMethod,
+      requestedResource,
+      approvalKey,
+      action,
+    } = normalized;
     const resource = resolveMcpResource(requestedResource, getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL));
-    const approvalKey = typeof body.approvalKey === 'string' ? body.approvalKey.trim() : '';
-    const action = body.action === 'deny' ? 'deny' : 'approve';
+
+    if (responseType !== 'code') {
+      return NextResponse.json({ error: 'unsupported_response_type', error_description: 'Only response_type=code is supported.' }, { status: 400 });
+    }
 
     if (!resource) {
       return NextResponse.json({ error: 'invalid_target', error_description: 'The requested resource is not supported by this authorization server.' }, { status: 400 });
@@ -191,8 +206,8 @@ export async function POST(req: NextRequest) {
       redirectUri,
       resource,
       scopes: requestedScopes,
-      codeChallenge,
-      codeChallengeMethod,
+      codeChallenge: codeChallenge ?? undefined,
+      codeChallengeMethod: codeChallengeMethod ?? undefined,
     });
 
     oauthStore.addAuditLog({

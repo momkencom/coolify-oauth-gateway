@@ -27,6 +27,8 @@ export interface UpstreamConfigPublic {
     webhookUrl: string;
     webhookOnDenied: boolean;
     webhookOnDeploy: boolean;
+    defaultRateLimitPerMinute?: number;
+    allowedCorsOrigins?: string[];
   };
 }
 

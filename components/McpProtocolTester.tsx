@@ -313,7 +313,7 @@ export default function McpProtocolTester({
     }
 
     const started = performance.now();
-    const res = await fetch('/server/mcp', {
+    const res = await fetch('/mcp', {
       method: 'POST',
       headers,
       body: JSON.stringify(envelope),

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { oauthStore } from '@/lib/oauth-store';
 import { validateClientInput } from '@/lib/client-utils';
 import { extractBearerToken } from '@/lib/gateway-utils';
+import { MAX_RATE_LIMIT_PER_MINUTE, MIN_RATE_LIMIT_PER_MINUTE } from '@/lib/runtime-guardrails';
 
 export async function PATCH(
   req: NextRequest,
@@ -74,6 +75,31 @@ export async function PATCH(
       ? Array.from(new Set<string>(body.allowedTools.map((t: unknown) => String(t).trim()).filter(Boolean)))
       : existing.allowedTools;
 
+    let rateLimitPerMinute = existing.rateLimitPerMinute ?? 0;
+    if (body.rateLimitPerMinute !== undefined) {
+      const parsedLimit =
+        body.rateLimitPerMinute === null || body.rateLimitPerMinute === ''
+          ? 0
+          : Number(body.rateLimitPerMinute);
+      if (
+        !Number.isFinite(parsedLimit) ||
+        !Number.isInteger(parsedLimit) ||
+        (parsedLimit !== 0 &&
+          (parsedLimit < MIN_RATE_LIMIT_PER_MINUTE || parsedLimit > MAX_RATE_LIMIT_PER_MINUTE))
+      ) {
+        return NextResponse.json(
+          {
+            error: 'validation_error',
+            errors: {
+              rateLimitPerMinute: `Rate limit must be 0 (use gateway default) or an integer between ${MIN_RATE_LIMIT_PER_MINUTE} and ${MAX_RATE_LIMIT_PER_MINUTE} req/min.`,
+            },
+          },
+          { status: 400 }
+        );
+      }
+      rateLimitPerMinute = parsedLimit;
+    }
+
     const updated = oauthStore.updateClient(id, {
       name: name.trim(),
       description: description.trim(),
@@ -84,6 +110,7 @@ export async function PATCH(
       status,
       readOnlyMode,
       allowedTools,
+      rateLimitPerMinute,
     });
 
     if (updated) {
@@ -94,7 +121,7 @@ export async function PATCH(
         action: 'Client Updated',
         endpoint: `/api/clients/${id}`,
         status: 'success',
-        details: `Updated configuration for ${updated.clientId} (status: ${updated.status}, readOnly: ${Boolean(updated.readOnlyMode)}, tools: ${updated.allowedTools?.length ? updated.allowedTools.join(',') : 'all'}).`,
+        details: `Updated configuration for ${updated.clientId} (status: ${updated.status}, readOnly: ${Boolean(updated.readOnlyMode)}, rateLimit: ${updated.rateLimitPerMinute || 'default'}/min, tools: ${updated.allowedTools?.length ? updated.allowedTools.join(',') : 'all'}).`,
       });
     }
 

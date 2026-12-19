@@ -15,6 +15,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     securitySettings: oauthStore.getSecuritySettings(),
     lockoutStatus: oauthStore.getApprovalLockoutStatus(),
+    jwksStatus: oauthStore.getJwksStatus(),
+    webhookDeliveries: oauthStore.getWebhookDeliveries(),
   });
 }
 
@@ -36,8 +38,10 @@ export async function POST(req: NextRequest) {
         {
           ok: result.ok,
           status: result.status,
+          attempts: result.attempts,
           error: result.error,
           securitySettings: oauthStore.getSecuritySettings(),
+          webhookDeliveries: oauthStore.getWebhookDeliveries(),
         },
         { status: result.ok ? 200 : 400 }
       );
@@ -55,6 +59,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       securitySettings,
       config: oauthStore.getUpstreamConfigPublic(),
+      jwksStatus: oauthStore.getJwksStatus(),
+      webhookDeliveries: oauthStore.getWebhookDeliveries(),
     });
   } catch {
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });

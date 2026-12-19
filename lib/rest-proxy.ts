@@ -4,6 +4,7 @@ import { oauthStore } from '@/lib/oauth-store';
 import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-utils';
 import { evaluateRestScope } from '@/lib/scope-policy';
 import { evaluateClientRestGuardrail } from '@/lib/security-policy';
+import { buildRateLimitHeaders, getCorsHeaders } from '@/lib/runtime-guardrails';
 
 function recordProxyAudit(
   clientName: string,
@@ -26,11 +27,21 @@ function recordProxyAudit(
 export async function proxyCoolifyRestRequest(
   req: NextRequest,
   pathSegments: string[],
-  mode: 'server_api' | 'api_root' | 'gateway_alias' = 'server_api'
+  mode: 'api_proxy' | 'server_api' | 'api_root' | 'gateway_alias' = 'api_proxy'
 ) {
+  const corsHeaders = getCorsHeaders(
+    req.headers.get('origin'),
+    oauthStore.getAllowedCorsOrigins(),
+    'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS'
+  );
+  if (req.method === 'OPTIONS') {
+    return new NextResponse(null, { status: 204, headers: corsHeaders });
+  }
+
   const cleanSegments = (pathSegments || []).filter(Boolean);
+  const pathPrefix = mode === 'server_api' ? '/server/api' : '/api';
   const gatewayPath =
-    cleanSegments.length > 0 ? `/server/api/${cleanSegments.join('/')}` : '/server/api';
+    cleanSegments.length > 0 ? `${pathPrefix}/${cleanSegments.join('/')}` : pathPrefix;
   const upstream = oauthStore.getUpstreamConfigInternal();
   if (!upstream) {
     return NextResponse.json(
@@ -39,7 +50,7 @@ export async function proxyCoolifyRestRequest(
         error_description:
           'Configure your Coolify URL and API token before using the OAuth2 gateway.',
       },
-      { status: 503 }
+      { status: 503, headers: corsHeaders }
     );
   }
 
@@ -61,6 +72,7 @@ export async function proxyCoolifyRestRequest(
       {
         status: 401,
         headers: {
+          ...corsHeaders,
           'WWW-Authenticate': 'Bearer realm="Coolify OAuth2 Gateway", error="invalid_token"',
         },
       }
@@ -84,6 +96,7 @@ export async function proxyCoolifyRestRequest(
       {
         status: 401,
         headers: {
+          ...corsHeaders,
           'WWW-Authenticate': 'Bearer realm="Coolify OAuth2 Gateway", error="invalid_token"',
         },
       }
@@ -91,6 +104,31 @@ export async function proxyCoolifyRestRequest(
   }
 
   const clientRecord = oauthStore.getClientByClientId(tokenRecord.clientId);
+  const rateLimit = oauthStore.checkClientRateLimit(
+    tokenRecord.clientId,
+    clientRecord?.rateLimitPerMinute
+  );
+  const rateHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    recordProxyAudit(
+      tokenRecord.clientName,
+      `REST ${req.method} Rate Limited`,
+      gatewayPath,
+      'unauthorized',
+      `Exceeded ${rateLimit.limit} req/min limit for ${tokenRecord.clientId} (retry after ${rateLimit.resetSeconds}s).`
+    );
+    return NextResponse.json(
+      {
+        error: 'rate_limit_exceeded',
+        error_description: `Rate limit exceeded (${rateLimit.limit} requests/min). Retry after ${rateLimit.resetSeconds}s.`,
+      },
+      {
+        status: 429,
+        headers: { ...corsHeaders, ...rateHeaders },
+      }
+    );
+  }
+
   const guardrailDecision = evaluateClientRestGuardrail(clientRecord, req.method);
   if (!guardrailDecision.allowed) {
     recordProxyAudit(
@@ -105,7 +143,7 @@ export async function proxyCoolifyRestRequest(
         error: guardrailDecision.code || 'access_denied',
         error_description: guardrailDecision.reason || 'Client is blocked by gateway security policy.',
       },
-      { status: 403 }
+      { status: 403, headers: { ...corsHeaders, ...rateHeaders } }
     );
   }
 
@@ -127,6 +165,8 @@ export async function proxyCoolifyRestRequest(
       {
         status: 403,
         headers: {
+          ...corsHeaders,
+          ...rateHeaders,
           'WWW-Authenticate': `Bearer realm="Coolify OAuth2 Gateway", error="insufficient_scope", scope="${scopeDecision.requiredScopes.join(' ')}"`,
         },
       }
@@ -140,7 +180,7 @@ export async function proxyCoolifyRestRequest(
   let targetBase: string;
   if (mode === 'api_root') {
     targetBase = endpoints.apiRootUrl;
-  } else if (mode === 'server_api') {
+  } else if (mode === 'api_proxy' || mode === 'server_api') {
     targetBase = /^v\d+(\/|$)/i.test(subPath) ? endpoints.apiRootUrl : endpoints.apiBaseUrl;
   } else {
     targetBase = /^v\d+\//i.test(subPath) ? endpoints.apiRootUrl : endpoints.apiBaseUrl;
@@ -170,18 +210,20 @@ export async function proxyCoolifyRestRequest(
       `Proxied to upstream (${upstreamRes.status}).`
     );
 
+    const responseHeaders = { ...corsHeaders, ...rateHeaders };
     if (upstreamRes.status === 204 || req.method === 'HEAD') {
-      return new NextResponse(null, { status: upstreamRes.status });
+      return new NextResponse(null, { status: upstreamRes.status, headers: responseHeaders });
     }
 
     const responseText = await upstreamRes.text();
     try {
       const json = JSON.parse(responseText);
-      return NextResponse.json(json, { status: upstreamRes.status });
+      return NextResponse.json(json, { status: upstreamRes.status, headers: responseHeaders });
     } catch {
       return new NextResponse(responseText, {
         status: upstreamRes.status,
         headers: {
+          ...responseHeaders,
           'Content-Type': upstreamRes.headers.get('content-type') || 'text/plain',
         },
       });
@@ -200,7 +242,7 @@ export async function proxyCoolifyRestRequest(
         error: 'bad_gateway',
         error_description: `OAuth2 token verified for ${tokenRecord.clientName}, but upstream Coolify API (${targetEndpoint}) failed: ${message}`,
       },
-      { status: 502 }
+      { status: 502, headers: { ...corsHeaders, ...rateHeaders } }
     );
   }
 }

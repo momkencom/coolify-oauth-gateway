@@ -6,7 +6,7 @@ test('protected resource metadata identifies the canonical MCP resource and auth
   assert.deepEqual(
     getProtectedResourceMetadata('https://coolify.dev.momken.com'),
     {
-      resource: 'https://coolify.dev.momken.com/server/mcp',
+      resource: 'https://coolify.dev.momken.com/mcp',
       authorization_servers: ['https://coolify.dev.momken.com'],
       scopes_supported: [
         'coolify:read',
@@ -24,7 +24,7 @@ test('protected resource metadata identifies the canonical MCP resource and auth
 test('configured public origin is used for protected resource metadata', () => {
   assert.equal(
     getProtectedResourceMetadata('http://internal:3000', 'https://coolify.dev.momken.com').resource,
-    'https://coolify.dev.momken.com/server/mcp'
+    'https://coolify.dev.momken.com/mcp'
   );
 });
 

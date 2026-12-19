@@ -6,6 +6,15 @@ import { extractBearerToken, resolveUpstreamEndpoints } from '@/lib/gateway-util
 import { getCanonicalMcpResource, hasMcpAudience } from '@/lib/oauth-crypto';
 import { evaluateMcpScope } from '@/lib/scope-policy';
 import { evaluateClientLifecycle, evaluateClientMcpGuardrail } from '@/lib/security-policy';
+import { buildRateLimitHeaders, getCorsHeaders } from '@/lib/runtime-guardrails';
+
+function requestCorsHeaders(req: NextRequest): Record<string, string> {
+  return getCorsHeaders(
+    req.headers.get('origin'),
+    oauthStore.getAllowedCorsOrigins(),
+    'GET, POST, DELETE, OPTIONS'
+  );
+}
 
 function recordMcpAudit(
   clientName: string,
@@ -18,7 +27,7 @@ function recordMcpAudit(
     timestamp: new Date().toISOString(),
     clientName,
     action,
-    endpoint: '/server/mcp',
+    endpoint: '/mcp',
     status,
     details,
   });
@@ -26,7 +35,7 @@ function recordMcpAudit(
 
 function unauthorizedMcpResponse(req: NextRequest, message: string) {
   const resource = getCanonicalMcpResource(req.nextUrl.origin, process.env.APP_URL);
-  const metadataUrl = new URL('/.well-known/oauth-protected-resource/server/mcp', new URL(resource).origin);
+  const metadataUrl = new URL('/.well-known/oauth-protected-resource/mcp', new URL(resource).origin);
   return NextResponse.json(
     {
       jsonrpc: '2.0',
@@ -39,13 +48,23 @@ function unauthorizedMcpResponse(req: NextRequest, message: string) {
     {
       status: 401,
       headers: {
+        ...requestCorsHeaders(req),
         'WWW-Authenticate': `Bearer realm="Coolify OAuth2 Gateway", resource_metadata="${metadataUrl.toString()}", error="invalid_token"`,
       },
     }
   );
 }
 
+export async function OPTIONS(req: NextRequest) {
+  const cors = requestCorsHeaders(req);
+  if (Object.keys(cors).length === 0) {
+    return new NextResponse(null, { status: 204 });
+  }
+  return new NextResponse(null, { status: 204, headers: cors });
+}
+
 export async function POST(req: NextRequest) {
+  const corsHeaders = requestCorsHeaders(req);
   const upstream = oauthStore.getUpstreamConfigInternal();
   if (!upstream) {
     return NextResponse.json(
@@ -57,7 +76,7 @@ export async function POST(req: NextRequest) {
         },
         id: null,
       },
-      { status: 503 }
+      { status: 503, headers: corsHeaders }
     );
   }
 
@@ -98,7 +117,7 @@ export async function POST(req: NextRequest) {
         error: { code: -32700, message: `Parse error: ${message}` },
         id: null,
       },
-      { status: 400 }
+      { status: 400, headers: corsHeaders }
     );
   }
 
@@ -110,6 +129,34 @@ export async function POST(req: NextRequest) {
   const toolName = rpcMethod === 'tools/call' && typeof rpcParams?.name === 'string' ? rpcParams.name : undefined;
 
   const clientRecord = oauthStore.getClientByClientId(tokenRecord.clientId);
+  const rateLimit = oauthStore.checkClientRateLimit(
+    tokenRecord.clientId,
+    clientRecord?.rateLimitPerMinute
+  );
+  const rateHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    recordMcpAudit(
+      tokenRecord.clientName,
+      'MCP Rate Limit Exceeded',
+      'unauthorized',
+      `Exceeded ${rateLimit.limit} req/min limit for ${tokenRecord.clientId} (retry after ${rateLimit.resetSeconds}s).`
+    );
+    return NextResponse.json(
+      {
+        jsonrpc: '2.0',
+        error: {
+          code: -32005,
+          message: `Rate limit exceeded (${rateLimit.limit} requests/min). Retry after ${rateLimit.resetSeconds}s.`,
+        },
+        id: parsedBody?.id ?? null,
+      },
+      {
+        status: 429,
+        headers: { ...corsHeaders, ...rateHeaders },
+      }
+    );
+  }
+
   const guardrailDecision = evaluateClientMcpGuardrail(clientRecord, rpcMethod, toolName);
   if (!guardrailDecision.allowed) {
     const actionLabel = toolName ? `MCP ${rpcMethod} (${toolName})` : `MCP ${rpcMethod || 'request'}`;
@@ -128,7 +175,7 @@ export async function POST(req: NextRequest) {
         },
         id: parsedBody?.id ?? null,
       },
-      { status: 403 }
+      { status: 403, headers: { ...corsHeaders, ...rateHeaders } }
     );
   }
 
@@ -153,6 +200,8 @@ export async function POST(req: NextRequest) {
       {
         status: 403,
         headers: {
+          ...corsHeaders,
+          ...rateHeaders,
           'WWW-Authenticate': `Bearer realm="Coolify OAuth2 Gateway", error="insufficient_scope", scope="${scopeDecision.requiredScopes.join(' ')}"`,
         },
       }
@@ -190,7 +239,7 @@ export async function POST(req: NextRequest) {
     });
 
     const upstreamSessionId = upstreamRes.headers.get('mcp-session-id');
-    const responseHeaders: Record<string, string> = {};
+    const responseHeaders: Record<string, string> = { ...corsHeaders, ...rateHeaders };
     if (upstreamSessionId) {
       responseHeaders['Mcp-Session-Id'] = upstreamSessionId;
     }
@@ -243,15 +292,16 @@ export async function POST(req: NextRequest) {
         },
         id,
       },
-      { status: 502 }
+      { status: 502, headers: { ...corsHeaders, ...rateHeaders } }
     );
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const corsHeaders = requestCorsHeaders(req);
   const upstream = oauthStore.getUpstreamConfigInternal();
   if (!upstream) {
-    return NextResponse.json({ error: 'gateway_not_configured' }, { status: 503 });
+    return NextResponse.json({ error: 'gateway_not_configured' }, { status: 503, headers: corsHeaders });
   }
 
   const accessToken = extractBearerToken(req.headers.get('authorization'));
@@ -268,7 +318,7 @@ export async function DELETE(req: NextRequest) {
   if (!lifecycle.allowed) {
     return NextResponse.json(
       { error: lifecycle.code || 'access_denied', error_description: lifecycle.reason },
-      { status: 403 }
+      { status: 403, headers: corsHeaders }
     );
   }
 
@@ -288,41 +338,40 @@ export async function DELETE(req: NextRequest) {
       signal: AbortSignal.timeout(10000),
     });
     const text = await upstreamRes.text();
-    return new NextResponse(text || null, { status: upstreamRes.status });
+    return new NextResponse(text || null, { status: upstreamRes.status, headers: corsHeaders });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: 'bad_gateway', error_description: err instanceof Error ? err.message : 'Upstream MCP error' },
-      { status: 502 }
+      { status: 502, headers: corsHeaders }
     );
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const corsHeaders = requestCorsHeaders(req);
   const config = oauthStore.getUpstreamConfigPublic();
   const endpoints = resolveUpstreamEndpoints(config.targetUrl, config.targetType);
   return NextResponse.json({
-    name: 'Coolify OAuth2-Only Gateway (Real /server/api + Real /server/mcp Proxy)',
+    name: 'Coolify OAuth2-Only Gateway (Real /api + Real /mcp Proxy)',
     configured: config.configured,
     oauth2Only: true,
     upstreamUrl: config.targetUrl,
     apiProxy: {
-      gatewayPath: '/server/api/{path}',
+      gatewayPath: '/api/{path}',
       upstreamBase: endpoints.apiBaseUrl || null,
       upstreamRoot: endpoints.apiRootUrl || null,
     },
     mcpProxy: {
-      gatewayPath: '/server/mcp',
-      legacyAlias: '/mcp',
+      gatewayPath: '/mcp',
       upstreamMcp: endpoints.mcpUrl || null,
     },
     endpoints: {
-      mcp: '/server/mcp',
-      mcpLegacy: '/mcp',
-      restApi: '/server/api/{path}',
+      mcp: '/mcp',
+      restApi: '/api/{path}',
       oauthAuthorize: '/oauth/authorize',
       oauthToken: '/api/oauth/token',
       oauthIntrospect: '/api/oauth/introspect',
       oauthRevoke: '/api/oauth/revoke',
     },
-  });
+  }, { headers: corsHeaders });
 }

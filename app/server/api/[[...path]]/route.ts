@@ -15,3 +15,4 @@ export const PUT = handleServerApiProxy;
 export const PATCH = handleServerApiProxy;
 export const DELETE = handleServerApiProxy;
 export const HEAD = handleServerApiProxy;
+export const OPTIONS = handleServerApiProxy;

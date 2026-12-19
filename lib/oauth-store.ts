@@ -1,13 +1,23 @@
 import crypto from 'crypto';
 import { readPersistentState, writePersistentState } from '@/lib/sqlite-state';
-import { OAuthClient, OAuthToken, CoolifyServer, CoolifyApplication, AuditLog, GatewaySecuritySettings } from '@/types/coolify';
+import {
+  OAuthClient,
+  OAuthToken,
+  CoolifyServer,
+  CoolifyApplication,
+  AuditLog,
+  GatewaySecuritySettings,
+  RetiredJwksKey,
+  JwksStatus,
+  WebhookDeliveryRecord,
+} from '@/types/coolify';
 import {
   isSafeUpstreamUrl,
   resolveUpstreamEndpoints,
   UpstreamConfigPublic,
   UpstreamTargetType,
 } from '@/lib/gateway-utils';
-import { maskSecret, migrateChatGptConnectorClient } from '@/lib/client-utils';
+import { maskSecret } from '@/lib/client-utils';
 import {
   hashApprovalKey,
   isValidEightDigitKey,
@@ -30,6 +40,25 @@ import {
   recordApprovalFailure,
   shouldDispatchWebhook,
 } from '@/lib/security-policy';
+import {
+  extractPublicRsaJwk,
+  PublicRsaJwk,
+  resolvePublicOrigin,
+} from '@/lib/oauth-protocol';
+import {
+  extractUnverifiedJwtHeaderAndClaims,
+  isJwtFormat,
+  signRs256AccessJwt,
+  verifyRs256AccessJwt,
+} from '@/lib/oauth-jwt';
+import {
+  checkRateLimitWindow,
+  clampGraceHours,
+  formatWebhookTargetDisplay,
+  pruneExpiredJwksKeys,
+  RateLimitResult,
+  RateLimitWindowBucket,
+} from '@/lib/runtime-guardrails';
 
 interface PersistentOAuthState {
   clients: OAuthClient[];
@@ -42,110 +71,24 @@ interface PersistentOAuthState {
   runtimeUpstreamConfig: { targetType: UpstreamTargetType; targetUrl: string; apiToken: string; updatedAt: string } | null;
   runtimeApprovalKeyHash: { salt: string; hash: string } | null;
   signingSecret: string;
+  jwksKid?: string;
+  jwksPublicKeyPem?: string;
+  jwksPrivateKeyPem?: string;
+  previousJwksKeys?: RetiredJwksKey[];
+  webhookDeliveries?: WebhookDeliveryRecord[];
   securitySettings?: GatewaySecuritySettings;
   approvalKeyLockout?: ApprovalLockoutState;
 }
 
-const initialClients: OAuthClient[] = [
-  {
-    id: 'client_chatgpt_connector',
-    clientId: 'coolify_ai_9e18a52e8478',
-    clientSecret: '',
-    name: 'ChatGPT Connector',
-    description: 'Public OAuth2 client using PKCE for the ChatGPT Coolify connector.',
-    redirectUris: ['https://chatgpt.com/connector/oauth/m-QlyyhRXsrs'],
-    grants: ['authorization_code', 'refresh_token'],
-    scopes: ['coolify:read', 'coolify:write', 'coolify:deploy', 'servers:manage', 'databases:manage', 'mcp:execute', 'offline_access'],
-    isTrusted: true,
-    createdAt: '2026-12-17T00:00:00.000Z',
-  },
-  {
-    id: 'client_chatgpt',
-    clientId: 'coolify_gpt_client_849201',
-    clientSecret: '',
-    name: 'ChatGPT (OpenAI Custom GPT)',
-    description: 'Secure connection for OpenAI ChatGPT custom actions to manage Coolify servers and deployments.',
-    redirectUris: ['https://chatgpt.com/aip/auth/oauth_callback', 'https://chat.openai.com/aip/auth/oauth_callback'],
-    grants: ['authorization_code', 'refresh_token'],
-    scopes: ['coolify:read', 'coolify:write', 'coolify:deploy', 'servers:manage', 'mcp:execute'],
-    isTrusted: true,
-    createdAt: '2026-11-16T19:30:00.000Z',
-  },
-  {
-    id: 'client_claude',
-    clientId: 'coolify_claude_desktop_394821',
-    clientSecret: '',
-    name: 'Claude Desktop (MCP Client)',
-    description: 'Model Context Protocol connector for Claude Desktop app to interact with Coolify infra via local MCP bridge.',
-    redirectUris: ['http://localhost:3000/oauth/callback', 'http://127.0.0.1:8080/callback'],
-    grants: ['authorization_code', 'refresh_token'],
-    scopes: ['coolify:read', 'coolify:write', 'mcp:execute'],
-    isTrusted: true,
-    createdAt: '2026-12-01T19:30:00.000Z',
-  },
-  {
-    id: 'client_cursor',
-    clientId: 'coolify_cursor_ide_102938',
-    clientSecret: '',
-    name: 'Cursor AI IDE & Agent',
-    description: 'AI code editor extension for provisioning preview environments and managing Coolify deployments directly.',
-    redirectUris: ['vscode://coolify.cursor-extension/auth', 'https://cursor.com/auth/callback'],
-    grants: ['authorization_code', 'refresh_token', 'client_credentials'],
-    scopes: ['coolify:read', 'coolify:deploy', 'databases:manage'],
-    isTrusted: false,
-    createdAt: '2026-12-11T19:30:00.000Z',
-  }
-];
-
-const initialServers: CoolifyServer[] = [
-  {
-    id: 'srv_production_01',
-    name: 'Production US-East (Hetzner Dedicated)',
-    ip: '116.202.180.45',
-    status: 'online',
-    version: '4.0.0-beta.326',
-    cpuUsage: 24.5,
-    memoryUsage: 62.1,
-    diskUsage: 41.8,
-    containersCount: 14,
-  },
-  {
-    id: 'srv_staging_02',
-    name: 'Staging EU-Central (DigitalOcean Droplet)',
-    ip: '159.65.120.91',
-    status: 'online',
-    version: '4.0.0-beta.326',
-    cpuUsage: 12.1,
-    memoryUsage: 45.4,
-    diskUsage: 28.0,
-    containersCount: 8,
-  }
-];
-
-const initialApplications: CoolifyApplication[] = [
-  {
-    id: 'app_saas_dashboard',
-    name: 'SaaS Customer Portal',
-    repository: 'coolifyio/saas-starter-kit',
-    branch: 'main',
-    status: 'running',
-    serverId: 'srv_production_01',
-    serverName: 'Production US-East (Hetzner Dedicated)',
-    port: 3000,
-    updatedAt: '2026-12-16T15:30:00.000Z',
-  }
-];
-
-const initialAuditLogs: AuditLog[] = [];
-
-export class OAuthStore {
-  private clients: OAuthClient[] = [...initialClients];
+class OAuthStore {
+  private clients: OAuthClient[] = [];
   private tokens: OAuthToken[] = [];
   private consumedAuthCodeJtis = new Set<string>();
   private revokedTokenJtis = new Set<string>();
-  private servers: CoolifyServer[] = [...initialServers];
-  private applications: CoolifyApplication[] = [...initialApplications];
-  private auditLogs: AuditLog[] = [...initialAuditLogs];
+  private servers: CoolifyServer[] = [];
+  private applications: CoolifyApplication[] = [];
+  private auditLogs: AuditLog[] = [];
+  private rateLimitBuckets = new Map<string, RateLimitWindowBucket>();
 
   private runtimeUpstreamConfig: {
     targetType: UpstreamTargetType;
@@ -156,34 +99,43 @@ export class OAuthStore {
 
   private runtimeApprovalKeyHash: { salt: string; hash: string } | null = null;
   private signingSecret = '';
+  private jwksKid = '';
+  private jwksPublicKeyPem = '';
+  private jwksPrivateKeyPem = '';
+  private previousJwksKeys: RetiredJwksKey[] = [];
+  private webhookDeliveries: WebhookDeliveryRecord[] = [];
   private securitySettings: GatewaySecuritySettings = getDefaultSecuritySettings();
   private approvalKeyLockout: ApprovalLockoutState = createInitialLockoutState();
 
   constructor() {
     const saved = readPersistentState<PersistentOAuthState>();
     if (saved) {
-      this.clients = (saved.clients ?? this.clients).map((client) => {
-        const normalized: OAuthClient = {
-          ...client,
-          status: normalizeClientStatus(client.status),
-          readOnlyMode: Boolean(client.readOnlyMode),
-          allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
-        };
-        // Remove legacy demo credentials that were committed in source code.
-        if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(normalized.clientId)) {
-          return { ...normalized, clientSecret: '' };
-        }
-        return migrateChatGptConnectorClient(normalized);
-      });
+      this.clients = (saved.clients ?? []).map((client) => ({
+        ...client,
+        status: normalizeClientStatus(client.status),
+        readOnlyMode: Boolean(client.readOnlyMode),
+        allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
+        rateLimitPerMinute:
+          typeof client.rateLimitPerMinute === 'number' && client.rateLimitPerMinute > 0
+            ? Math.round(client.rateLimitPerMinute)
+            : 0,
+      }));
       this.tokens = saved.tokens ?? [];
       this.consumedAuthCodeJtis = new Set(saved.consumedAuthCodeJtis ?? []);
       this.revokedTokenJtis = new Set(saved.revokedTokenJtis ?? []);
-      this.servers = saved.servers ?? this.servers;
-      this.applications = saved.applications ?? this.applications;
+      this.servers = saved.servers ?? [];
+      this.applications = saved.applications ?? [];
       this.auditLogs = saved.auditLogs ?? [];
       this.runtimeUpstreamConfig = saved.runtimeUpstreamConfig ?? null;
       this.runtimeApprovalKeyHash = saved.runtimeApprovalKeyHash ?? null;
       this.signingSecret = saved.signingSecret ?? '';
+      this.jwksKid = saved.jwksKid ?? '';
+      this.jwksPublicKeyPem = saved.jwksPublicKeyPem ?? '';
+      this.jwksPrivateKeyPem = saved.jwksPrivateKeyPem ?? '';
+      this.previousJwksKeys = pruneExpiredJwksKeys(saved.previousJwksKeys);
+      this.webhookDeliveries = Array.isArray(saved.webhookDeliveries)
+        ? saved.webhookDeliveries.slice(0, 50)
+        : [];
       this.securitySettings = { ...getDefaultSecuritySettings(), ...(saved.securitySettings ?? {}) };
       this.approvalKeyLockout = saved.approvalKeyLockout ?? createInitialLockoutState();
     } else {
@@ -205,31 +157,18 @@ export class OAuthStore {
       }
     }
     if (!this.signingSecret) this.signingSecret = crypto.randomBytes(32).toString('hex');
+    if (!this.jwksKid || !this.jwksPublicKeyPem || !this.jwksPrivateKeyPem) {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      });
+      this.jwksKid = 'coolify-gw-' + crypto.randomBytes(6).toString('hex');
+      this.jwksPublicKeyPem = publicKey;
+      this.jwksPrivateKeyPem = privateKey;
+    }
     process.env.OAUTH_SIGNING_SECRET = this.signingSecret;
     this.persist();
-  }
-
-  /**
-   * Refresh the client registry from durable storage before OAuth lookups.
-   * Next.js may execute route handlers in separate module runtimes; a process-local
-   * singleton alone is therefore not a sufficient source of truth for DCR clients.
-   */
-  private refreshClientsFromPersistence(): void {
-    const saved = readPersistentState<PersistentOAuthState>();
-    if (!saved || !Array.isArray(saved.clients)) return;
-
-    this.clients = saved.clients.map((client) => {
-      const normalized: OAuthClient = {
-        ...client,
-        status: normalizeClientStatus(client.status),
-        readOnlyMode: Boolean(client.readOnlyMode),
-        allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
-      };
-      if (['coolify_gpt_client_849201', 'coolify_claude_desktop_394821', 'coolify_cursor_ide_102938'].includes(normalized.clientId)) {
-        return { ...normalized, clientSecret: '' };
-      }
-      return migrateChatGptConnectorClient(normalized);
-    });
   }
 
   private persist(): void {
@@ -244,6 +183,11 @@ export class OAuthStore {
       runtimeUpstreamConfig: this.runtimeUpstreamConfig,
       runtimeApprovalKeyHash: this.runtimeApprovalKeyHash,
       signingSecret: this.signingSecret,
+      jwksKid: this.jwksKid,
+      jwksPublicKeyPem: this.jwksPublicKeyPem,
+      jwksPrivateKeyPem: this.jwksPrivateKeyPem,
+      previousJwksKeys: pruneExpiredJwksKeys(this.previousJwksKeys),
+      webhookDeliveries: this.webhookDeliveries.slice(0, 50),
       securitySettings: this.securitySettings,
       approvalKeyLockout: this.approvalKeyLockout,
     };
@@ -403,11 +347,23 @@ export class OAuthStore {
   }
 
   getSecuritySettings(): GatewaySecuritySettings {
-    return { ...this.securitySettings };
+    return {
+      ...this.securitySettings,
+      defaultRateLimitPerMinute: this.securitySettings.defaultRateLimitPerMinute ?? 0,
+      allowedCorsOrigins: Array.isArray(this.securitySettings.allowedCorsOrigins)
+        ? [...this.securitySettings.allowedCorsOrigins]
+        : [],
+    };
   }
 
   setSecuritySettings(next: GatewaySecuritySettings): GatewaySecuritySettings {
-    this.securitySettings = { ...next };
+    this.securitySettings = {
+      ...next,
+      defaultRateLimitPerMinute: next.defaultRateLimitPerMinute ?? 0,
+      allowedCorsOrigins: Array.isArray(next.allowedCorsOrigins)
+        ? [...next.allowedCorsOrigins]
+        : [],
+    };
     this.persist();
     this.addAuditLog({
       id: 'log_' + crypto.randomBytes(8).toString('hex'),
@@ -416,13 +372,27 @@ export class OAuthStore {
       action: 'Security Policy Updated',
       endpoint: '/api/gateway/security',
       status: 'success',
-      details: `Updated token TTL (${next.accessTokenTtlSeconds}s/${next.refreshTokenTtlSeconds}s), dynamic quarantine=${next.quarantineDynamicClients}, webhook=${next.webhookUrl ? 'configured' : 'off'}.`,
+      details: `Updated token TTL (${next.accessTokenTtlSeconds}s/${next.refreshTokenTtlSeconds}s), dynamic quarantine=${next.quarantineDynamicClients}, rateLimit=${next.defaultRateLimitPerMinute || 'unlimited'}/min, corsOrigins=${(next.allowedCorsOrigins ?? []).length}, webhook=${next.webhookUrl ? 'configured' : 'off'}.`,
     });
     return this.getSecuritySettings();
   }
 
   shouldQuarantineDynamicClients(): boolean {
     return Boolean(this.securitySettings.quarantineDynamicClients);
+  }
+
+  getAllowedCorsOrigins(): string[] {
+    return Array.isArray(this.securitySettings.allowedCorsOrigins)
+      ? [...this.securitySettings.allowedCorsOrigins]
+      : [];
+  }
+
+  checkClientRateLimit(clientId: string, perClientLimit?: number): RateLimitResult {
+    const effectiveLimit =
+      typeof perClientLimit === 'number' && perClientLimit > 0
+        ? Math.round(perClientLimit)
+        : Math.max(0, Math.round(this.securitySettings.defaultRateLimitPerMinute ?? 0));
+    return checkRateLimitWindow(this.rateLimitBuckets, clientId, effectiveLimit);
   }
 
   private getPublicSecuritySettings() {
@@ -434,6 +404,10 @@ export class OAuthStore {
       webhookUrl: this.securitySettings.webhookUrl,
       webhookOnDenied: this.securitySettings.webhookOnDenied,
       webhookOnDeploy: this.securitySettings.webhookOnDeploy,
+      defaultRateLimitPerMinute: this.securitySettings.defaultRateLimitPerMinute ?? 0,
+      allowedCorsOrigins: Array.isArray(this.securitySettings.allowedCorsOrigins)
+        ? [...this.securitySettings.allowedCorsOrigins]
+        : [],
     };
   }
 
@@ -511,16 +485,18 @@ export class OAuthStore {
 
   // --- Clients ---
   getClients() {
-    this.refreshClientsFromPersistence();
     return this.clients.map((c) => ({
       ...c,
       status: normalizeClientStatus(c.status),
       readOnlyMode: Boolean(c.readOnlyMode),
       allowedTools: Array.isArray(c.allowedTools) ? c.allowedTools : [],
+      rateLimitPerMinute:
+        typeof c.rateLimitPerMinute === 'number' && c.rateLimitPerMinute > 0
+          ? Math.round(c.rateLimitPerMinute)
+          : 0,
     }));
   }
   getClientById(id: string) {
-    this.refreshClientsFromPersistence();
     const found = this.clients.find(c => c.id === id);
     if (!found) return undefined;
     return {
@@ -528,10 +504,13 @@ export class OAuthStore {
       status: normalizeClientStatus(found.status),
       readOnlyMode: Boolean(found.readOnlyMode),
       allowedTools: Array.isArray(found.allowedTools) ? found.allowedTools : [],
+      rateLimitPerMinute:
+        typeof found.rateLimitPerMinute === 'number' && found.rateLimitPerMinute > 0
+          ? Math.round(found.rateLimitPerMinute)
+          : 0,
     };
   }
   getClientByClientId(clientId: string) {
-    this.refreshClientsFromPersistence();
     const found = this.clients.find(c => c.clientId === clientId);
     if (!found) return undefined;
     return {
@@ -539,6 +518,10 @@ export class OAuthStore {
       status: normalizeClientStatus(found.status),
       readOnlyMode: Boolean(found.readOnlyMode),
       allowedTools: Array.isArray(found.allowedTools) ? found.allowedTools : [],
+      rateLimitPerMinute:
+        typeof found.rateLimitPerMinute === 'number' && found.rateLimitPerMinute > 0
+          ? Math.round(found.rateLimitPerMinute)
+          : 0,
     };
   }
   addClient(client: OAuthClient) {
@@ -547,6 +530,10 @@ export class OAuthStore {
       status: normalizeClientStatus(client.status),
       readOnlyMode: Boolean(client.readOnlyMode),
       allowedTools: Array.isArray(client.allowedTools) ? client.allowedTools : [],
+      rateLimitPerMinute:
+        typeof client.rateLimitPerMinute === 'number' && client.rateLimitPerMinute > 0
+          ? Math.round(client.rateLimitPerMinute)
+          : 0,
     };
     this.clients.unshift(normalized);
     this.persist();
@@ -557,7 +544,7 @@ export class OAuthStore {
     patch: Partial<
       Pick<
         OAuthClient,
-        'name' | 'description' | 'redirectUris' | 'scopes' | 'grants' | 'isTrusted' | 'status' | 'readOnlyMode' | 'allowedTools'
+        'name' | 'description' | 'redirectUris' | 'scopes' | 'grants' | 'isTrusted' | 'status' | 'readOnlyMode' | 'allowedTools' | 'rateLimitPerMinute'
       >
     >
   ) {
@@ -624,25 +611,36 @@ export class OAuthStore {
     return payload;
   }
 
-  issueStatelessTokenPair(clientId: string, clientName: string, scopes: string[], audience: string) {
+  issueStatelessTokenPair(
+    clientId: string,
+    clientName: string,
+    scopes: string[],
+    audience: string,
+    issuer?: string
+  ) {
     const now = Date.now();
     const accessJti = crypto.randomBytes(12).toString('hex');
     const refreshJti = crypto.randomBytes(12).toString('hex');
     const accessTtlSec = this.securitySettings.accessTokenTtlSeconds;
     const refreshTtlSec = this.securitySettings.refreshTokenTtlSeconds;
+    const resolvedIssuer =
+      issuer?.trim() ||
+      resolvePublicOrigin(new URL(audience).origin, process.env.APP_URL);
 
-    const accessToken =
-      'at_' +
-      signStatelessPayload<SignedTokenPayload>({
-        typ: 'access',
-        jti: accessJti,
+    const accessToken = signRs256AccessJwt(
+      {
+        issuer: resolvedIssuer,
+        audience,
         clientId,
         clientName,
         scopes,
-        aud: audience,
-        iat: now,
-        exp: now + accessTtlSec * 1000,
-      });
+        jti: accessJti,
+        iatMs: now,
+        expMs: now + accessTtlSec * 1000,
+        kid: this.jwksKid,
+      },
+      this.jwksPrivateKeyPem
+    );
 
     const refreshToken =
       'rt_' +
@@ -677,8 +675,199 @@ export class OAuthStore {
     };
   }
 
+  private pruneRetiredKeys(nowMs = Date.now()): RetiredJwksKey[] {
+    const kept = pruneExpiredJwksKeys(this.previousJwksKeys, nowMs);
+    if (kept.length !== this.previousJwksKeys.length) {
+      this.previousJwksKeys = kept;
+      this.persist();
+    }
+    return kept;
+  }
+
+  getPublicJwks(): { keys: PublicRsaJwk[] } {
+    const active = extractPublicRsaJwk(this.jwksPublicKeyPem, this.jwksKid);
+    const retired = this.pruneRetiredKeys().map((entry) =>
+      extractPublicRsaJwk(entry.publicKeyPem, entry.kid)
+    );
+    return {
+      keys: [active, ...retired],
+    };
+  }
+
+  getJwksStatus(): JwksStatus {
+    const retired = this.pruneRetiredKeys();
+    return {
+      activeKid: this.jwksKid,
+      algorithm: 'RS256',
+      previousKeys: retired.map((k) => ({
+        kid: k.kid,
+        retiredAt: k.retiredAt,
+        expiresAt: k.expiresAt,
+      })),
+    };
+  }
+
+  rotateJwksKey(graceHours = 24): { jwksStatus: JwksStatus; publicJwks: { keys: PublicRsaJwk[] } } {
+    const nowMs = Date.now();
+    const hours = clampGraceHours(graceHours, 24);
+    const retiredEntry: RetiredJwksKey = {
+      kid: this.jwksKid,
+      publicKeyPem: this.jwksPublicKeyPem,
+      retiredAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + hours * 3600 * 1000).toISOString(),
+    };
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+
+    const previousKid = this.jwksKid;
+    this.previousJwksKeys = [
+      retiredEntry,
+      ...pruneExpiredJwksKeys(this.previousJwksKeys, nowMs).filter((k) => k.kid !== previousKid),
+    ].slice(0, 5);
+    this.jwksKid = 'coolify-gw-' + crypto.randomBytes(6).toString('hex');
+    this.jwksPublicKeyPem = publicKey;
+    // Immediately drop the old private key so it can never sign new tokens.
+    this.jwksPrivateKeyPem = privateKey;
+    this.persist();
+
+    this.addAuditLog({
+      id: 'log_' + crypto.randomBytes(8).toString('hex'),
+      timestamp: new Date(nowMs).toISOString(),
+      clientName: 'Gateway Admin',
+      action: 'RS256 JWKS Key Rotated',
+      endpoint: '/api/gateway/jwks/rotate',
+      status: 'success',
+      details: `Rotated active signing key from ${previousKid} to ${this.jwksKid} (${hours}h grace window).`,
+    });
+
+    return {
+      jwksStatus: this.getJwksStatus(),
+      publicJwks: this.getPublicJwks(),
+    };
+  }
+
+  private verifyAccessJwtAcrossKeyring(accessToken: string) {
+    if (!isJwtFormat(accessToken)) return null;
+    const unverified = extractUnverifiedJwtHeaderAndClaims(accessToken);
+    const kid = typeof unverified?.header?.kid === 'string' ? unverified.header.kid : '';
+    if (!kid) return null;
+
+    if (kid === this.jwksKid) {
+      return verifyRs256AccessJwt(accessToken, this.jwksPublicKeyPem, {
+        expectedKid: this.jwksKid,
+      });
+    }
+
+    const retired = this.pruneRetiredKeys().find((entry) => entry.kid === kid);
+    if (!retired) return null;
+    return verifyRs256AccessJwt(accessToken, retired.publicKeyPem, {
+      expectedKid: retired.kid,
+    });
+  }
+
+  signAndVerifyEphemeralJwtProbe(issuer: string, audience: string): {
+    alg: string;
+    kid: string;
+    verified: boolean;
+  } {
+    const now = Date.now();
+    const jwt = signRs256AccessJwt(
+      {
+        issuer,
+        audience,
+        clientId: 'conformance-probe',
+        clientName: 'Conformance Probe',
+        scopes: ['coolify:read'],
+        jti: 'probe_' + crypto.randomBytes(6).toString('hex'),
+        iatMs: now,
+        expMs: now + 60_000,
+        kid: this.jwksKid,
+      },
+      this.jwksPrivateKeyPem
+    );
+    const verified = verifyRs256AccessJwt(jwt, this.jwksPublicKeyPem, {
+      expectedKid: this.jwksKid,
+    });
+    return {
+      alg: 'RS256',
+      kid: this.jwksKid,
+      verified: Boolean(verified),
+    };
+  }
+
+  issueStatelessClientCredentialsToken(
+    clientId: string,
+    clientName: string,
+    scopes: string[],
+    audience: string,
+    issuer?: string
+  ) {
+    const now = Date.now();
+    const accessJti = crypto.randomBytes(12).toString('hex');
+    const accessTtlSec = this.securitySettings.accessTokenTtlSeconds;
+    const resolvedIssuer =
+      issuer?.trim() ||
+      resolvePublicOrigin(new URL(audience).origin, process.env.APP_URL);
+
+    const accessToken = signRs256AccessJwt(
+      {
+        issuer: resolvedIssuer,
+        audience,
+        clientId,
+        clientName,
+        scopes,
+        jti: accessJti,
+        iatMs: now,
+        expMs: now + accessTtlSec * 1000,
+        kid: this.jwksKid,
+      },
+      this.jwksPrivateKeyPem
+    );
+
+    const record: OAuthToken = {
+      id: accessJti,
+      clientId,
+      clientName,
+      accessToken,
+      refreshToken: '',
+      scopes,
+      expiresAt: new Date(now + accessTtlSec * 1000).toISOString(),
+      createdAt: new Date(now).toISOString(),
+    };
+    this.tokens.unshift(record);
+    if (this.tokens.length > 200) this.tokens.pop();
+    this.persist();
+
+    return {
+      ...record,
+      expiresInSeconds: accessTtlSec,
+    };
+  }
+
   verifyStatelessAccessToken(accessToken: string): SignedTokenPayload | null {
-    if (!accessToken || !accessToken.startsWith('at_')) return null;
+    if (!accessToken) return null;
+
+    if (isJwtFormat(accessToken)) {
+      const verifiedJwt = this.verifyAccessJwtAcrossKeyring(accessToken);
+      if (!verifiedJwt) return null;
+      if (this.revokedTokenJtis.has(verifiedJwt.jti)) return null;
+      return {
+        typ: 'access',
+        jti: verifiedJwt.jti,
+        clientId: verifiedJwt.clientId,
+        clientName: verifiedJwt.clientName,
+        scopes: verifiedJwt.scopes,
+        aud: verifiedJwt.aud,
+        iat: verifiedJwt.iat,
+        exp: verifiedJwt.exp,
+      };
+    }
+
+    if (!accessToken.startsWith('at_')) return null;
     const payload = verifyStatelessPayload<SignedTokenPayload>(accessToken.slice(3), 'access');
     if (!payload) return null;
     if (this.revokedTokenJtis.has(payload.jti)) return null;
@@ -695,9 +884,14 @@ export class OAuthStore {
 
   private markTokenRecordRevoked(token: OAuthToken): void {
     this.revokedTokenJtis.add(token.id);
-    if (token.accessToken?.startsWith('at_')) {
-      const accessPayload = verifyStatelessPayload<SignedTokenPayload>(token.accessToken.slice(3), 'access');
-      if (accessPayload) this.revokedTokenJtis.add(accessPayload.jti);
+    if (token.accessToken) {
+      if (isJwtFormat(token.accessToken)) {
+        const verifiedJwt = this.verifyAccessJwtAcrossKeyring(token.accessToken);
+        if (verifiedJwt) this.revokedTokenJtis.add(verifiedJwt.jti);
+      } else if (token.accessToken.startsWith('at_')) {
+        const accessPayload = verifyStatelessPayload<SignedTokenPayload>(token.accessToken.slice(3), 'access');
+        if (accessPayload) this.revokedTokenJtis.add(accessPayload.jti);
+      }
     }
     if (token.refreshToken?.startsWith('rt_')) {
       const refreshPayload = verifyStatelessPayload<SignedTokenPayload>(token.refreshToken.slice(3), 'refresh');
@@ -710,7 +904,13 @@ export class OAuthStore {
 
   revokeStatelessToken(tokenStr: string) {
     let matchedClientName = 'OAuth2 Client';
-    if (tokenStr.startsWith('at_')) {
+    if (isJwtFormat(tokenStr)) {
+      const verifiedJwt = this.verifyAccessJwtAcrossKeyring(tokenStr);
+      if (verifiedJwt) {
+        this.revokedTokenJtis.add(verifiedJwt.jti);
+        matchedClientName = verifiedJwt.clientName;
+      }
+    } else if (tokenStr.startsWith('at_')) {
       const p = verifyStatelessPayload<SignedTokenPayload>(tokenStr.slice(3), 'access');
       if (p) {
         this.revokedTokenJtis.add(p.jti);
@@ -832,27 +1032,101 @@ export class OAuthStore {
 
   getAuditLogs() { return this.auditLogs; }
 
-  private async dispatchWebhook(url: string, payload: unknown): Promise<{ ok: boolean; status?: number; error?: string }> {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'Coolify-OAuth2-Gateway/1.0',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(5000),
-      });
-      return { ok: res.ok, status: res.status };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Webhook request failed' };
-    }
+  getWebhookDeliveries(): WebhookDeliveryRecord[] {
+    return this.webhookDeliveries.slice(0, 50);
   }
 
-  async sendTestWebhook(): Promise<{ ok: boolean; status?: number; error?: string }> {
+  private recordWebhookDelivery(entry: WebhookDeliveryRecord): void {
+    this.webhookDeliveries.unshift(entry);
+    if (this.webhookDeliveries.length > 50) {
+      this.webhookDeliveries = this.webhookDeliveries.slice(0, 50);
+    }
+    this.persist();
+  }
+
+  private async dispatchWebhook(
+    url: string,
+    payload: unknown,
+    eventAction: string
+  ): Promise<{ ok: boolean; status?: number; attempts: number; error?: string }> {
+    const safeCheck = isSafeUpstreamUrl(url);
+    if (!safeCheck.valid || !safeCheck.normalized) {
+      const error = safeCheck.reason || 'Webhook URL blocked by network safety policy.';
+      this.recordWebhookDelivery({
+        id: 'wh_' + crypto.randomBytes(6).toString('hex'),
+        timestamp: new Date().toISOString(),
+        eventAction,
+        url: formatWebhookTargetDisplay(url),
+        ok: false,
+        attempts: 0,
+        error,
+      });
+      return { ok: false, attempts: 0, error };
+    }
+
+    const maxAttempts = 2;
+    let attemptsMade = 0;
+    let lastStatus: number | undefined;
+    let lastError: string | undefined;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      attemptsMade = attempt;
+      try {
+        const res = await fetch(safeCheck.normalized, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Coolify-OAuth2-Gateway/1.0',
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        });
+        lastStatus = res.status;
+        if (res.ok) {
+          this.recordWebhookDelivery({
+            id: 'wh_' + crypto.randomBytes(6).toString('hex'),
+            timestamp: new Date().toISOString(),
+            eventAction,
+            url: formatWebhookTargetDisplay(safeCheck.normalized),
+            ok: true,
+            status: res.status,
+            attempts: attempt,
+          });
+          return { ok: true, status: res.status, attempts: attempt };
+        }
+        lastError = `HTTP ${res.status}`;
+        // Retry once only on transient server/rate-limit errors
+        if (attempt < maxAttempts && (res.status >= 500 || res.status === 429)) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
+        break;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Webhook request failed';
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
+      }
+    }
+
+    this.recordWebhookDelivery({
+      id: 'wh_' + crypto.randomBytes(6).toString('hex'),
+      timestamp: new Date().toISOString(),
+      eventAction,
+      url: formatWebhookTargetDisplay(safeCheck.normalized),
+      ok: false,
+      status: lastStatus,
+      attempts: attemptsMade,
+      error: lastError,
+    });
+    return { ok: false, status: lastStatus, attempts: attemptsMade, error: lastError };
+  }
+
+  async sendTestWebhook(): Promise<{ ok: boolean; status?: number; attempts?: number; error?: string }> {
     const url = this.securitySettings.webhookUrl?.trim();
     if (!url) {
-      return { ok: false, error: 'Configure and save a webhook URL first.' };
+      return { ok: false, attempts: 0, error: 'Configure and save a webhook URL first.' };
     }
     const sampleLog: AuditLog = {
       id: 'log_test_' + crypto.randomBytes(4).toString('hex'),
@@ -863,7 +1137,7 @@ export class OAuthStore {
       status: 'success',
       details: 'Test security alert triggered from Coolify Enterprise Gateway settings.',
     };
-    return this.dispatchWebhook(url, buildWebhookPayload(sampleLog));
+    return this.dispatchWebhook(url, buildWebhookPayload(sampleLog), sampleLog.action);
   }
 
   addAuditLog(log: AuditLog) {
@@ -871,7 +1145,11 @@ export class OAuthStore {
     if (this.auditLogs.length > 100) this.auditLogs.pop();
     this.persist();
     if (shouldDispatchWebhook(this.securitySettings, log)) {
-      void this.dispatchWebhook(this.securitySettings.webhookUrl, buildWebhookPayload(log));
+      void this.dispatchWebhook(
+        this.securitySettings.webhookUrl,
+        buildWebhookPayload(log),
+        log.action
+      );
     }
   }
 }

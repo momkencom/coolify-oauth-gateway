@@ -181,7 +181,7 @@ export function getCanonicalMcpResource(requestOrigin: string, configuredAppUrl?
   if (parsedOrigin.protocol !== 'https:' && !(parsedOrigin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsedOrigin.hostname))) {
     throw new Error('The MCP resource origin must use HTTPS outside localhost.');
   }
-  return new URL('/server/mcp', parsedOrigin.origin).toString();
+  return new URL('/mcp', parsedOrigin.origin).toString();
 }
 
 export function resolveMcpResource(requested: string | null, expected: string): string | null {
@@ -196,7 +196,7 @@ export function resolveMcpResource(requested: string | null, expected: string): 
     if (resource.origin !== expectedUrl.origin) return null;
     const cleanPath = resource.pathname.replace(/\/+$/, '');
     const cleanExpected = expectedUrl.pathname.replace(/\/+$/, '');
-    if (cleanPath === cleanExpected || cleanPath === '/server/mcp' || cleanPath === '/mcp') {
+    if (cleanPath === cleanExpected || cleanPath === '/mcp' || cleanPath === '/server/mcp') {
       return expectedUrl.toString();
     }
     return null;
@@ -215,8 +215,8 @@ export function hasMcpAudience(audience: string | undefined, expected: string): 
     const audPath = audUrl.pathname.replace(/\/+$/, '');
     const expPath = expUrl.pathname.replace(/\/+$/, '');
     return (
-      (audPath === '/server/mcp' || audPath === '/mcp') &&
-      (expPath === '/server/mcp' || expPath === '/mcp')
+      (audPath === '/mcp' || audPath === '/server/mcp') &&
+      (expPath === '/mcp' || expPath === '/server/mcp')
     );
   } catch {
     return false;

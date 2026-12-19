@@ -74,7 +74,7 @@ test('verifyPkceChallenge verifies S256 and plain code challenges accurately', (
 });
 
 
-const canonicalMcpResource = 'https://coolify.dev.momken.com/server/mcp';
+const canonicalMcpResource = 'https://coolify.dev.momken.com/mcp';
 
 test('canonical MCP resource uses the public origin and rejects insecure remote origins', () => {
   assert.equal(getCanonicalMcpResource('https://coolify.dev.momken.com'), canonicalMcpResource);
@@ -82,26 +82,26 @@ test('canonical MCP resource uses the public origin and rejects insecure remote 
   assert.throws(() => getCanonicalMcpResource('http://coolify.dev.momken.com'));
 });
 
-test('resource indicator defaults when omitted and accepts canonical /server/mcp and legacy /mcp', () => {
+test('resource indicator defaults when omitted and accepts canonical /mcp and legacy /server/mcp', () => {
   assert.equal(resolveMcpResource(null, canonicalMcpResource), canonicalMcpResource);
   assert.equal(resolveMcpResource(canonicalMcpResource, canonicalMcpResource), canonicalMcpResource);
-  assert.equal(resolveMcpResource('https://coolify.dev.momken.com:443/server/mcp', canonicalMcpResource), canonicalMcpResource);
-  assert.equal(resolveMcpResource('https://coolify.dev.momken.com/mcp', canonicalMcpResource), canonicalMcpResource);
+  assert.equal(resolveMcpResource('https://coolify.dev.momken.com:443/mcp', canonicalMcpResource), canonicalMcpResource);
+  assert.equal(resolveMcpResource('https://coolify.dev.momken.com/server/mcp', canonicalMcpResource), canonicalMcpResource);
   for (const value of [
-    'https://attacker.example/server/mcp',
+    'https://attacker.example/mcp',
     'https://coolify.dev.momken.com/api/mcp',
-    'https://coolify.dev.momken.com/server/mcp?tenant=other',
-    'https://coolify.dev.momken.com/server/mcp#fragment',
-    'https://user:pass@coolify.dev.momken.com/server/mcp',
-    'http://coolify.dev.momken.com/server/mcp',
+    'https://coolify.dev.momken.com/mcp?tenant=other',
+    'https://coolify.dev.momken.com/mcp#fragment',
+    'https://user:pass@coolify.dev.momken.com/mcp',
+    'http://coolify.dev.momken.com/mcp',
     'not-a-uri',
     '',
   ]) assert.equal(resolveMcpResource(value, canonicalMcpResource), null, value);
 });
 
-test('MCP resource server verifies token audience against /server/mcp and /mcp', () => {
+test('MCP resource server verifies token audience against /mcp and /server/mcp', () => {
   assert.equal(hasMcpAudience(canonicalMcpResource, canonicalMcpResource), true);
-  assert.equal(hasMcpAudience('https://coolify.dev.momken.com/mcp', canonicalMcpResource), true);
+  assert.equal(hasMcpAudience('https://coolify.dev.momken.com/server/mcp', canonicalMcpResource), true);
   assert.equal(hasMcpAudience(undefined, canonicalMcpResource), false);
-  assert.equal(hasMcpAudience('https://attacker.example/server/mcp', canonicalMcpResource), false);
+  assert.equal(hasMcpAudience('https://attacker.example/mcp', canonicalMcpResource), false);
 });
